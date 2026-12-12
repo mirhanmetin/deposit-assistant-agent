@@ -19,14 +19,18 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 - **Done when:** `uv run pytest` runs (one smoke test), lint passes.
 - **Left open:**
   - The live test (`uv run pytest -m llm`) has not been run: it needs `GOOGLE_API_KEY` in `.env`.
-  - `WITHHOLDING_RATE=0.15` is a placeholder for the fictional bank; confirm it before Task 3.
+  - `WITHHOLDING_RATE=0.15`: confirmed in Task 2 as a fictional Demo Bank setting.
   - `get_llm` returns a retry-wrapped Runnable. Prebuilt agent helpers may want a bare chat model: decide in Task 6.
 
-### [ ] 2. Synthetic data
+### [x] 2. Synthetic data
 - `db.py`: tables `customers`, `accounts` (demand / time deposit), `deposit_rates` (term_days, min_amount, max_amount, annual_rate), `deposit_orders` (status: PENDING / APPROVED / REJECTED / EXECUTED, requested_by, approved_by, timestamps).
 - `data/seed.py`: ~20 customers, ~50 accounts, a rate table for terms 32 / 92 / 181 / 365 days with 3 amount tiers. Fake but realistic names; national IDs are fake 11-digit strings.
 - `data/docs/`: 5–8 short markdown docs written from scratch: product terms for demand and time deposits, early withdrawal rules, FAQ, rate sheet, deposit insurance explanation (generic, fictional bank).
 - **Done when:** seed script is idempotent; tests check row counts and constraints.
+- **Notes for later tasks:**
+  - Money is stored as integer kuruş (`*_kurus`) and rates as basis points (`*_bps`); the ORM returns `Decimal`.
+  - Each customer has exactly one demand account; it funds new time deposits.
+  - `data/seed.py` rebuilds all tables, so it erases deposit orders. Evals (Task 10) should pass `--as-of`.
 
 ### [ ] 3. Deterministic calculator
 - `calc.py`: `calculate_return(principal, term_days, annual_rate, withholding_rate) -> {gross, withholding, net, maturity_amount}` with `Decimal`, rounding to 2 decimals (ROUND_HALF_UP), input validation.
@@ -36,6 +40,7 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 ### [ ] 4. Tools
 - `tools/`: `get_rate`, `calculate_deposit_return`, `list_customer_accounts(customer_id)`, `get_maturing_deposits(customer_id, before_date)`, `prepare_deposit(customer_id, amount, term_days, requested_by)`, `execute_deposit(order_id, approved_by)`.
 - Read tools are read-only; `execute_deposit` refuses unless the order is APPROVED and `approved_by != requested_by`.
+- `execute_deposit` also refuses if the demand account balance is insufficient, with a test.
 - Each tool has a clear docstring (it becomes the tool description the LLM sees).
 - **Done when:** tests for every tool, including Maker-Checker refusals.
 
@@ -99,6 +104,7 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 For bank staff, not customers: aggregate questions such as "What is the total deposit volume maturing this month?" or "Average balance by term?". The agent writes SQL itself, but only through one guarded tool, `run_analytics_query(sql)`:
 - **Read-only connection:** SQLite opened in read-only mode (`mode=ro`); the tool never shares the app's read-write connection.
 - **Validation before execution:** parse the SQL (e.g. with `sqlglot`); allow a single `SELECT` statement only; reject `INSERT/UPDATE/DELETE/DROP/ATTACH/PRAGMA`, multiple statements and comments.
+- **Analytics view in TRY and percent:** create a view that exposes money in TRY and rates in percent, so the agent never handles kuruş or basis points.
 - **Allowlisted tables and columns:** only `accounts`, `deposit_rates` and an analytics view over customers; never national ID, phone or name columns.
 - **Aggregates only for customer data:** queries touching customer-level rows must aggregate (`COUNT/SUM/AVG` + `GROUP BY`) or are rejected; minimum group size of 5 to avoid identifying individuals.
 - **Row limit and timeout:** enforce `LIMIT 100` and a short query timeout.

@@ -61,3 +61,56 @@ library's real error mapping, so an upgrade that changes the mapping breaks a te
   package and its API key in the environment.
 - The server's suggested retry delay is ignored; the wait is our own backoff.
 - An exhausted *daily* quota is also a 429, so it fails only after about a minute of retries.
+
+## Task 2: synthetic data
+
+### What was built
+- `db.py`: four tables (`customers`, `accounts`, `deposit_rates`, `deposit_orders`), the engine
+  and a session factory.
+- `data/seed.py`: 20 customers, 50 accounts (20 demand, 30 time) and 12 rates.
+- `data/docs/`: six short documents, all written for this project.
+
+### Money is stored as integers
+SQLite has no exact decimal type. A "decimal" column is really a float, and floats cannot
+hold values like 0.10 exactly. So money is stored as a whole number of kuruş and rates as
+basis points (42.50% is 4250). The `FixedPoint` column type converts in both directions, so
+Python code only sees `Decimal`. It refuses floats and extra decimal places instead of
+rounding them, because rounding is the calculator's job.
+
+The cost: raw SQL sees kuruş. Task 15 handles that with a view in TRY and percent.
+
+Alternative: store decimals as text. That is exact, but SQL cannot sum or compare it safely.
+
+### Rules live in the database too
+The tools (Task 4) will check these rules, and the database checks them again, so a bug in
+one layer cannot break them:
+- The approver differs from the requester, ignoring case and surrounding spaces.
+- Each order status has exactly the fields it should (an executed order must have an approver
+  and a created account).
+- A time deposit has a term, rate and maturity date; a demand account has none.
+- A customer has only one demand account (a *partial* unique index, covering demand rows only).
+
+SQLite ignores foreign keys by default, so `create_db_engine` turns them on for every new
+connection.
+
+The database cannot check that an account has enough money for an order: that needs two
+tables, so it is a rule for `execute_deposit`.
+
+### Seed data
+- A fixed random seed means the same `--as-of` date always gives the same data.
+- The date defaults to today, so "maturing this month" keeps returning results. C-1001 always
+  has one deposit maturing on the seed date.
+- "Idempotent" here means drop and rebuild. It is simple and predictable, but it erases orders.
+- National IDs start with 0, IBANs have check digits 00 and phone numbers use area code 000,
+  so none of them can be real.
+- Names are a hard-coded list, so no fake-data library is needed.
+
+### Documents
+The rate sheet repeats the rates in the database, because RAG reads the document and the
+tools read the table. A test parses the document and fails if they differ. The withholding
+rate (15%) and insurance limit (500,000 TRY) are labelled as fictional Demo Bank settings.
+
+### Limits
+- TRY only; no transaction history; no users table (`requested_by` is a plain string).
+- There are no migrations: a schema change means reseeding.
+- Changing `WITHHOLDING_RATE` in `.env` does not update the documents.
