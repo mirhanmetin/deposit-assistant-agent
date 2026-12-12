@@ -205,5 +205,15 @@ def create_db_engine(db_path: Path | None = None) -> Engine:
     return engine
 
 
+def create_read_only_engine(db_path: Path | None = None) -> Engine:
+    """Return an engine whose connections SQLite itself refuses to write through (`mode=ro`)."""
+    path = db_path or get_settings().db_path
+    # A file URI percent-encodes spaces, `?` and `#` in the path.
+    url = URL.create(
+        "sqlite", database=path.resolve().as_uri(), query={"mode": "ro", "uri": "true"}
+    )
+    return create_engine(url)
+
+
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(engine)

@@ -153,3 +153,76 @@ Bank terms document says, so there is no leap-year handling.
 - Rates are fractions, so passing `41` instead of `0.41` fails.
 - The calculator accepts any positive term and amount. The 1,000 TRY minimum and the four
   offered terms come from the rate table: `find_rate` raises `RateNotFoundError` for them.
+
+## Task 4: tools
+
+### What was built
+| Tool | Writes? | Who may call it |
+| --- | --- | --- |
+| `get_rate`, `calculate_deposit_return` | no | model |
+| `list_customer_accounts`, `get_maturing_deposits` | no | model |
+| `prepare_deposit` | creates a PENDING order | model |
+| `approve_order`, `reject_order`, `execute_deposit` | yes | human approval path only |
+
+All are methods of `BankTools`. The model-only/human-only split is a convention until Task 6
+binds tools: the last row must never be bound.
+
+`approve_order` and `reject_order` were not in the original task list. `execute_deposit`
+requires an APPROVED order, so something had to set that status.
+
+### Why this approach
+- **Plain functions, no framework wrapper.** LangChain and MCP can both build a tool schema
+  from a typed function and its docstring. The docstring is what the model reads.
+- **A class holds the settings.** Database, withholding rate and "today" are given to
+  `BankTools` once, so they are not tool arguments the model could choose, and tests can set
+  them. The alternative, module-level globals, is harder to test.
+- **Strings for money.** A JSON number becomes a float in Python. Amounts go in and out as
+  strings and are `Decimal` inside. Input must be plain digits with at most 2 decimals.
+- **No rate argument.** The model cannot pass its own rate; the tools look it up.
+- **`ToolError`** carries a refusal in words the model can repeat to the user.
+
+### Safety, layer by layer
+- **Read tools use a `mode=ro` connection.** SQLite itself rejects a write, even if a tool has
+  a bug.
+- **Little personal data leaves a tool:** no name, national ID or phone, and only the last 4
+  digits of an IBAN. Accounts are identified by their primary key, such as `A-0001`.
+- **Ownership check.** `require_own_account` refuses an account that belongs to another
+  customer, with the same message as for one that does not exist. No tool accepts an account
+  id yet; any that does must use it.
+- **Logs** show tool name, arguments, duration and outcome. IBAN, national ID and phone
+  patterns are masked. Customer and staff IDs are not. Error messages are not logged.
+
+### How execution stays correct with two callers
+The unsafe way is *read, check, then write*: two callers both read `APPROVED`, both pass the
+check, and the money is taken twice. `execute_deposit` instead starts with
+
+    UPDATE deposit_orders SET status = 'APPROVED' WHERE id = ? AND status = 'APPROVED'
+
+It changes no value, but it does two things in one step: it checks the status, and it takes
+SQLite's write lock until the transaction ends. A second caller waits for the lock, then finds
+the status is `EXECUTED`, updates 0 rows and is refused. The status cannot be set to
+`EXECUTED` right away, because the database requires an executed order to have an account,
+which does not exist yet.
+
+The debit is conditional too (`WHERE balance >= amount`). Debit, new account and order update
+are one transaction, so a refusal changes nothing.
+
+A test runs two sessions on the same order, holding both until each is about to write. We
+checked that a read-then-write version fails it by executing twice.
+
+### Behaviour chosen
+- `prepare_deposit` also checks the balance, so officers do not get impossible orders.
+  Pending orders do not reserve money, so execution checks again.
+- An order refused for insufficient balance stays APPROVED and can be retried.
+- A requester may reject (withdraw) their own order, but never approve it.
+- Execution uses the rate stored on the order, even if the rate table changed since.
+- `get_maturing_deposits` includes past maturities, flagged `already_matured`, because nothing
+  pays them out automatically. A deposit maturing today is not flagged.
+
+### Limits
+- **Nothing checks who is calling.** `customer_id`, `requested_by` and `approved_by` are
+  ordinary arguments. Tasks 7 and 8 take them from the authenticated session.
+- There is no officer list, so any name that differs from the requester can approve.
+- New account ids are "highest + 1". This relies on SQLite allowing one writer at a time.
+- The seed builds IBANs from account numbers, so the 4 visible digits repeat the account id's.
+- PII masking here covers logs only and simple patterns; Task 9 handles model input.
