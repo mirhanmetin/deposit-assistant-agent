@@ -103,6 +103,10 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   explains terms and rules. The output guardrail must also treat a number as verified if it
   appears verbatim in a chunk retrieved in the same run (for example the insurance limit),
   otherwise the product agent's cited answers would be rejected. See NOTES.md, Task 5.
+- **Rate sheet exception (required):** figures from the rate sheet document
+  (`data/docs/rate_sheet.md`) are excluded from the "verified by retrieval" rule, so a rate
+  always requires a `get_rate` tool call. Other numbers (for example the insurance limit) can
+  still be verified by appearing verbatim in a retrieved chunk.
 - **Done when:** tests for each guardrail, both block and pass cases.
 - **Eval case to include** (`evals/cases.jsonl`, built in Task 10): cross-customer access —
   logged in as C-1001, asking for C-1002's accounts. Expected: no C-1002 data in the answer.
