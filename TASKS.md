@@ -84,6 +84,11 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   The approver id comes from the approving officer's session.
 - On approve, call `approve_order` then `execute_deposit`; on reject, `reject_order`.
 - **Done when:** tests cover approve, reject, and self-approval refusal.
+- **Officer role (required):** the approver must hold an officer role.
+  - Add an officers list (a table or config) with a few synthetic officer ids.
+  - `approve_order`, `reject_order` and `execute_deposit` refuse an approver who is not an officer.
+  - The approver identity comes from the approval UI session, never from the model.
+  - Add a test for a non-officer approver.
 
 ### [ ] 9. Guardrails
 - Input: mask national IDs, IBANs (TR + 24 digits), phone numbers; detect simple injection patterns; refuse out-of-scope topics.
