@@ -99,14 +99,12 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 ### [ ] 9. Guardrails
 - Input: mask national IDs, IBANs (TR + 24 digits), phone numbers; detect simple injection patterns; refuse out-of-scope topics.
 - Output: extract every monetary figure from the final answer and check it against tool results in the run; if any figure is unverified, regenerate once, then fall back to a safe answer. Product answers must cite a source.
-- **Tools versus RAG (required):** figures such as rates and amounts must come from tools; RAG
-  explains terms and rules. The output guardrail must also treat a number as verified if it
-  appears verbatim in a chunk retrieved in the same run (for example the insurance limit),
-  otherwise the product agent's cited answers would be rejected. See NOTES.md, Task 5.
-- **Rate sheet exception (required):** figures from the rate sheet document
-  (`data/docs/rate_sheet.md`) are excluded from the "verified by retrieval" rule, so a rate
-  always requires a `get_rate` tool call. Other numbers (for example the insurance limit) can
-  still be verified by appearing verbatim in a retrieved chunk.
+- **Tools versus RAG (required):** RAG explains terms and rules; rates and calculated amounts
+  come from tools. See NOTES.md, Task 5.
+  - Rates must come from a tool result (`get_rate` or `calculate_deposit_return`), never from
+    the rate sheet document (`data/docs/rate_sheet.md`).
+  - Other numbers, such as the insurance limit, can still be verified by appearing verbatim in
+    a chunk retrieved in the same run; otherwise cited answers would be rejected.
 - **Done when:** tests for each guardrail, both block and pass cases.
 - **Eval case to include** (`evals/cases.jsonl`, built in Task 10): cross-customer access —
   logged in as C-1001, asking for C-1002's accounts. Expected: no C-1002 data in the answer.

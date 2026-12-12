@@ -318,6 +318,7 @@ How much to trust this:
 
 Some figures exist only in documents, such as the 500,000 TRY insurance limit. So the output
 guardrail (Task 9) should also accept a number that appears verbatim in a chunk retrieved in
-the same run; otherwise correct, cited answers would be rejected. The weak point: the rate
-sheet is also a document, so a rate quoted from it would pass without a tool call. A test in
-`tests/test_seed.py` keeps the rate sheet equal to the database.
+the same run; otherwise correct, cited answers would be rejected. Rates are the exception: they
+must come from a tool result (`get_rate` or `calculate_deposit_return`), never from the rate
+sheet, even though it is a retrieved document. A test in `tests/test_seed.py` also keeps the
+rate sheet equal to the database.
