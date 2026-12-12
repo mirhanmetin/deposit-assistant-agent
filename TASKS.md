@@ -32,10 +32,15 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   - Each customer has exactly one demand account; it funds new time deposits.
   - `data/seed.py` rebuilds all tables, so it erases deposit orders. Evals (Task 10) should pass `--as-of`.
 
-### [ ] 3. Deterministic calculator
+### [x] 3. Deterministic calculator
 - `calc.py`: `calculate_return(principal, term_days, annual_rate, withholding_rate) -> {gross, withholding, net, maturity_amount}` with `Decimal`, rounding to 2 decimals (ROUND_HALF_UP), input validation.
-- `find_rate(amount, term_days)` from the rate table.
+- `find_rate(amount, term_days, rates)`: the caller loads the rate table rows and passes them in.
 - **Done when:** unit tests cover normal cases, tier boundaries, invalid input, rounding.
+- **Notes for later tasks:**
+  - `calc.py` is pure: tools pass in the `DepositRate` rows and `get_settings().withholding_rate`.
+  - `calculate_return` returns a `DepositReturn` dataclass and does not enforce offered terms or
+    the minimum amount: call `find_rate` first (it raises `RateNotFoundError`).
+  - Rates are fractions (`0.41`), money is `Decimal` with at most 2 decimals; floats raise `TypeError`.
 
 ### [ ] 4. Tools
 - `tools/`: `get_rate`, `calculate_deposit_return`, `list_customer_accounts(customer_id)`, `get_maturing_deposits(customer_id, before_date)`, `prepare_deposit(customer_id, amount, term_days, requested_by)`, `execute_deposit(order_id, approved_by)`.

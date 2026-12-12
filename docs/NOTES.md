@@ -114,3 +114,42 @@ rate (15%) and insurance limit (500,000 TRY) are labelled as fictional Demo Bank
 - TRY only; no transaction history; no users table (`requested_by` is a plain string).
 - There are no migrations: a schema change means reseeding.
 - Changing `WITHHOLDING_RATE` in `.env` does not update the documents.
+
+## Task 3: deterministic calculator
+
+### What was built
+`calc.py`, with two pure functions:
+- `calculate_return(principal, term_days, annual_rate, withholding_rate)` returns gross
+  interest, withholding, net interest and the maturity amount.
+- `find_rate(amount, term_days, rates)` returns the annual rate of the matching tier.
+
+### Why pure functions
+The language model is bad at arithmetic and gives no guarantee of the same answer twice, so it
+never calculates. `calc.py` reads no database, config or environment: the same input always
+gives the same output, and tests need no setup. The caller (the Task 4 tools) loads the rate
+rows and the withholding rate and passes them in. `find_rate` accepts anything shaped like a
+rate tier (a `Protocol`), so it takes database rows without importing the database.
+
+### How rounding works
+1. `gross = principal × annual_rate × days / 365`, rounded to kuruş.
+2. `withholding = gross × withholding_rate`, computed from the **rounded** gross, then rounded.
+3. `net = gross − withholding` and `maturity_amount = principal + net`: no further rounding.
+
+Rounding is ROUND_HALF_UP (half a kuruş goes up). Python's default is ROUND_HALF_EVEN, which
+sends it to the nearest even digit.
+
+The alternative was to compute everything unrounded and round each figure at the end. The
+figures can then disagree by a kuruş. For 1,004 TRY, 92 days at 41% with 15% withholding it
+shows 103.76 − 15.56 = 88.19. Our method gives 88.20, so a customer can check the sum and the
+output guardrail (Task 9) can rely on it. A test pins this example.
+
+### Day count
+A year is always **365 days, including leap years**. This is by design: it is what the Demo
+Bank terms document says, so there is no leap-year handling.
+
+### Input checks
+- Floats are refused (`TypeError`): `0.1` as a float is not exactly 0.1.
+- Amounts must be positive with at most 2 decimals. They are rejected, not rounded.
+- Rates are fractions, so passing `41` instead of `0.41` fails.
+- The calculator accepts any positive term and amount. The 1,000 TRY minimum and the four
+  offered terms come from the rate table: `find_rate` raises `RateNotFoundError` for them.
