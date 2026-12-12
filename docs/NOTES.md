@@ -322,3 +322,69 @@ the same run; otherwise correct, cited answers would be rejected. Rates are the 
 must come from a tool result (`get_rate` or `calculate_deposit_return`), never from the rate
 sheet, even though it is a retrieved document. A test in `tests/test_seed.py` also keeps the
 rate sheet equal to the database.
+
+## Task 6: single agent with tools
+
+### What was built
+- `agents/single.py`: a LangGraph agent with the four read tools.
+- `agents/prompts.py`: its system prompt.
+- `agents/demo.py`: a scripted conversation, a Turkish question and an English follow-up.
+
+### Limitation: it can read any customer's accounts
+`customer_id` is an ordinary tool argument, so the **model** chooses it, and nothing checks who
+is asking. Anyone who can type to this agent can read any synthetic customer's accounts. **It
+must not be connected to any interface (UI, API, MCP) before Task 7** takes `customer_id` from
+the authenticated session and removes it from the schema the model sees.
+
+### How tool calling works
+The model never runs code. With each request it receives a description of every tool (name,
+argument types, docstring). It replies with either text or a *tool call*: a tool name and
+arguments. Our code runs the function, adds the result to the conversation and calls the model
+again, until the reply is text.
+
+    START ──► model ──(tool call?)──► tools
+                │  ▲                    │
+                │  └────────────────────┘
+                └──(text)──► END
+
+In LangGraph terms:
+- **State** is the list of messages. Each node returns new messages, which are appended.
+- **Nodes** are `model` and `tools`. `ToolNode` runs the requested functions.
+- **Edges**: `tools_condition` goes to `tools` if the last message asks for a tool, else ends.
+- **Step limit**: 11 node runs, so 5 rounds of tools and an answer. A model that keeps calling
+  tools raises `GraphRecursionError` instead of using up the quota.
+
+The system prompt is added on every model call but not stored in the state. It carries today's
+date, which the model needs for questions like "what matures this month".
+
+The graph has no memory of its own yet: `run_conversation` passes the earlier messages back in.
+Task 7 adds a checkpointer.
+
+### When a tool fails
+- A **refusal** (`ToolError`) or **invalid arguments** become the tool's reply, so the model can
+  explain or correct itself.
+- **Anything else** (a bug, a missing database) stops the run. The model should not improvise
+  an answer around a broken system.
+
+`ToolNode` decides which to catch from the type annotation of the error handler. Its default
+handles only invalid arguments, so a normal refusal would have crashed the run.
+
+### Why this approach
+The alternative was LangChain's `create_agent`, which builds the same loop in one call. It takes
+a chat model, not the retry-wrapped Runnable that `get_llm` returns, so retry would have moved
+into middleware and the app would have two retry paths. Writing the graph is about 20 lines, and
+Task 7 needs a graph anyway.
+
+### Figures are copied, not reformatted
+The prompt asks the model to write figures exactly as the tools return them (`8784.11`, also in
+Turkish), so they can be compared as strings. This is only an instruction: nothing enforces it
+until the output guardrail (Task 9), which must accept both `1,234.56` and `1.234,56`.
+
+### Testing
+- Mocked tests replace only the Gemini SDK call, so tool binding, the graph and the real tools
+  run as in production.
+- The live conversation was run once on 2026-12-12 and passed: 41.00 for the rate (Turkish
+  answer) and 8784.11 net (English answer), each from a tool call. It took 161 s for one test.
+  The cause was not checked; backoff after rate limits is a guess, as retries are not logged.
+- One passing run shows that the wiring works, not how often the model behaves. Measuring that
+  is the job of the evals (Task 10), which is also why no eval cases were added here.

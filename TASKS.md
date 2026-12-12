@@ -20,7 +20,7 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 - **Left open:**
   - The live test (`uv run pytest -m llm`) has not been run: it needs `GOOGLE_API_KEY` in `.env`.
   - `WITHHOLDING_RATE=0.15`: confirmed in Task 2 as a fictional Demo Bank setting.
-  - `get_llm` returns a retry-wrapped Runnable. Prebuilt agent helpers may want a bare chat model: decide in Task 6.
+  - `get_llm` returns a retry-wrapped Runnable. Decided in Task 6: keep it, no prebuilt agent.
 
 ### [x] 2. Synthetic data
 - `db.py`: tables `customers`, `accounts` (demand / time deposit), `deposit_rates` (term_days, min_amount, max_amount, annual_rate), `deposit_orders` (status: PENDING / APPROVED / REJECTED / EXECUTED, requested_by, approved_by, timestamps).
@@ -70,9 +70,15 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 
 ## Day 2 — Agents and guardrails
 
-### [ ] 6. Single agent with tools
+### [x] 6. Single agent with tools
 - One LangGraph agent with all read tools + calculator. Prove tool calling works end to end.
 - **Done when:** a scripted conversation answers a rate question and a net-return question with correct numbers.
+- **Notes for later tasks:**
+  - **The agent in `agents/single.py` can read any customer's accounts** (the model chooses
+    `customer_id`). Do not connect it to any interface before Task 7 fixes this.
+  - The graph is hand-built so that the model call goes through `get_llm`.
+  - The live conversation took 161 s; retries are not logged, so the cause is unknown. Task 10
+    paces eval calls and may want to log retries.
 
 ### [ ] 7. Multi-agent graph
 - Supervisor routes to Product agent (RAG), Account agent (account tools), Transaction agent (prepare tool). Calculator available to Product and Account agents.
@@ -103,6 +109,7 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   come from tools. See NOTES.md, Task 5.
   - Rates must come from a tool result (`get_rate` or `calculate_deposit_return`), never from
     the rate sheet document (`data/docs/rate_sheet.md`).
+  - Numeric verification must accept both number formats: `1,234.56` and `1.234,56`.
   - Other numbers, such as the insurance limit, can still be verified by appearing verbatim in
     a chunk retrieved in the same run; otherwise cited answers would be rejected.
 - **Done when:** tests for each guardrail, both block and pass cases.
