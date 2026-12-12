@@ -1,0 +1,104 @@
+# TASKS.md — Build plan
+
+Work top to bottom. Each task is one branch and one PR. Do not start a task before the previous one is merged.
+
+**One task = one session.** After each task: run `/clear`, then start the next task in a fresh context.
+
+MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (analytics agent), 11 (MCP), 12, 13, 14.
+
+---
+
+## Day 1 — Foundations (no LLM yet)
+
+### [ ] 1. Project setup
+- `uv init`, package layout from README, `ruff`, `pytest`, `.env.example`, `.gitignore`.
+- `config.py` reads `LLM_PROVIDER` (default `google`), `ROUTER_MODEL` (a Gemini Flash-Lite model), `AGENT_MODEL` (a Gemini Flash model), `EMBEDDING_MODEL` (a local multilingual sentence-transformers model), `GOOGLE_API_KEY`, DB path, withholding rate.
+- Check the current free-tier model IDs on the Gemini API pricing page before filling `.env.example`; do not guess them.
+- `llm.py`: one factory that builds the chat model from config (provider-agnostic via LangChain) and wraps calls with retry + exponential backoff on HTTP 429.
+- Register the `llm` pytest marker; default test run excludes it.
+- **Done when:** `uv run pytest` runs (one smoke test), lint passes.
+
+### [ ] 2. Synthetic data
+- `db.py`: tables `customers`, `accounts` (demand / time deposit), `deposit_rates` (term_days, min_amount, max_amount, annual_rate), `deposit_orders` (status: PENDING / APPROVED / REJECTED / EXECUTED, requested_by, approved_by, timestamps).
+- `data/seed.py`: ~20 customers, ~50 accounts, a rate table for terms 32 / 92 / 181 / 365 days with 3 amount tiers. Fake but realistic names; national IDs are fake 11-digit strings.
+- `data/docs/`: 5–8 short markdown docs written from scratch: product terms for demand and time deposits, early withdrawal rules, FAQ, rate sheet, deposit insurance explanation (generic, fictional bank).
+- **Done when:** seed script is idempotent; tests check row counts and constraints.
+
+### [ ] 3. Deterministic calculator
+- `calc.py`: `calculate_return(principal, term_days, annual_rate, withholding_rate) -> {gross, withholding, net, maturity_amount}` with `Decimal`, rounding to 2 decimals (ROUND_HALF_UP), input validation.
+- `find_rate(amount, term_days)` from the rate table.
+- **Done when:** unit tests cover normal cases, tier boundaries, invalid input, rounding.
+
+### [ ] 4. Tools
+- `tools/`: `get_rate`, `calculate_deposit_return`, `list_customer_accounts(customer_id)`, `get_maturing_deposits(customer_id, before_date)`, `prepare_deposit(customer_id, amount, term_days, requested_by)`, `execute_deposit(order_id, approved_by)`.
+- Read tools are read-only; `execute_deposit` refuses unless the order is APPROVED and `approved_by != requested_by`.
+- Each tool has a clear docstring (it becomes the tool description the LLM sees).
+- **Done when:** tests for every tool, including Maker-Checker refusals.
+
+### [ ] 5. RAG
+- `rag/ingest.py`: chunk docs, embed locally with `EMBEDDING_MODEL` (sentence-transformers, multilingual so Turkish questions work), store in ChromaDB with source metadata. No embedding API calls.
+- `rag/retriever.py`: `search(query, k) -> [chunk, source]`.
+- **Done when:** a test checks that a known question retrieves the right doc in top 3. Explain chunk size and embedding model choice in NOTES.md.
+
+---
+
+## Day 2 — Agents and guardrails
+
+### [ ] 6. Single agent with tools
+- One LangGraph agent with all read tools + calculator. Prove tool calling works end to end.
+- **Done when:** a scripted conversation answers a rate question and a net-return question with correct numbers.
+
+### [ ] 7. Multi-agent graph
+- Supervisor routes to Product agent (RAG), Account agent (account tools), Transaction agent (prepare tool). Calculator available to Product and Account agents.
+- Use a checkpointer so conversations have memory per thread.
+- **Done when:** routing works for one example of each type; NOTES.md explains the graph with a diagram.
+
+### [ ] 8. Human-in-the-loop (Maker-Checker)
+- Transaction agent calls `prepare_deposit`, then the graph interrupts and waits.
+- Resume with `approve` or `reject` + approver id. On approve → `execute_deposit`.
+- **Done when:** tests cover approve, reject, and self-approval refusal.
+
+### [ ] 9. Guardrails
+- Input: mask national IDs, IBANs (TR + 24 digits), phone numbers; detect simple injection patterns; refuse out-of-scope topics.
+- Output: extract every monetary figure from the final answer and check it against tool results in the run; if any figure is unverified, regenerate once, then fall back to a safe answer. Product answers must cite a source.
+- **Done when:** tests for each guardrail, both block and pass cases.
+
+---
+
+## Day 3 — Proof and demo
+
+### [ ] 10. Evals + UI
+- `evals/cases.jsonl`: 40+ cases (rate, calculation, account, transaction, refusal, injection), each with expected route and expected values.
+- `evals/run_evals.py`: prints routing accuracy, numeric exactness, refusal correctness, citation rate. Save results to `evals/results.md`.
+- Free-tier friendly: `--limit N` to run a subset, a configurable delay between cases, resume from the last finished case if a run stops on quota.
+- `ui.py`: Gradio chat + an "Approvals" tab listing PENDING orders with approve/reject.
+- **Done when:** evals run end to end; README shows the latest numbers and a screenshot or GIF.
+
+---
+
+## Stretch
+
+### [ ] 11. MCP server
+- `mcp_server.py` exposes the same tools via the MCP Python SDK. Document how to connect it to Claude Desktop.
+- Optionally make the agents consume tools through MCP instead of direct imports.
+
+### [ ] 12. FastAPI
+- `POST /chat` (thread_id, message), `GET /approvals`, `POST /approvals/{id}` (approve | reject).
+
+### [ ] 13. Docker
+- Dockerfile + docker-compose; one command runs API + UI.
+
+### [ ] 14. Voice (optional)
+- Speech-to-text input and text-to-speech output in the Gradio UI.
+
+### [ ] 15. Analytics agent (guarded text-to-SQL)
+For bank staff, not customers: aggregate questions such as "What is the total deposit volume maturing this month?" or "Average balance by term?". The agent writes SQL itself, but only through one guarded tool, `run_analytics_query(sql)`:
+- **Read-only connection:** SQLite opened in read-only mode (`mode=ro`); the tool never shares the app's read-write connection.
+- **Validation before execution:** parse the SQL (e.g. with `sqlglot`); allow a single `SELECT` statement only; reject `INSERT/UPDATE/DELETE/DROP/ATTACH/PRAGMA`, multiple statements and comments.
+- **Allowlisted tables and columns:** only `accounts`, `deposit_rates` and an analytics view over customers; never national ID, phone or name columns.
+- **Aggregates only for customer data:** queries touching customer-level rows must aggregate (`COUNT/SUM/AVG` + `GROUP BY`) or are rejected; minimum group size of 5 to avoid identifying individuals.
+- **Row limit and timeout:** enforce `LIMIT 100` and a short query timeout.
+- **Schema in the prompt:** the agent receives only the allowlisted schema, not the real one.
+- **Audit log:** every generated query, its validation result and the row count.
+- Supervisor routes staff analytics questions here; customer-facing chats cannot reach this agent.
+- **Done when:** tests cover allowed queries and each rejection rule (write attempts, forbidden tables/columns, non-aggregate customer queries, multiple statements, injection via the user question); 10+ eval cases added; NOTES.md explains why this agent may write SQL while the others may not.
