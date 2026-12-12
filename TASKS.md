@@ -10,13 +10,17 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 
 ## Day 1 — Foundations (no LLM yet)
 
-### [ ] 1. Project setup
+### [x] 1. Project setup
 - `uv init`, package layout from README, `ruff`, `pytest`, `.env.example`, `.gitignore`.
 - `config.py` reads `LLM_PROVIDER` (default `google`), `ROUTER_MODEL` (a Gemini Flash-Lite model), `AGENT_MODEL` (a Gemini Flash model), `EMBEDDING_MODEL` (a local multilingual sentence-transformers model), `GOOGLE_API_KEY`, DB path, withholding rate.
 - Check the current free-tier model IDs on the Gemini API pricing page before filling `.env.example`; do not guess them.
-- `llm.py`: one factory that builds the chat model from config (provider-agnostic via LangChain) and wraps calls with retry + exponential backoff on HTTP 429.
+- `llm.py`: one factory that builds the chat model from config (provider-agnostic via LangChain) and wraps calls with retry + exponential backoff on HTTP 429 and 503 (UNAVAILABLE); all other errors fail immediately.
 - Register the `llm` pytest marker; default test run excludes it.
 - **Done when:** `uv run pytest` runs (one smoke test), lint passes.
+- **Left open:**
+  - The live test (`uv run pytest -m llm`) has not been run: it needs `GOOGLE_API_KEY` in `.env`.
+  - `WITHHOLDING_RATE=0.15` is a placeholder for the fictional bank; confirm it before Task 3.
+  - `get_llm` returns a retry-wrapped Runnable. Prebuilt agent helpers may want a bare chat model: decide in Task 6.
 
 ### [ ] 2. Synthetic data
 - `db.py`: tables `customers`, `accounts` (demand / time deposit), `deposit_rates` (term_days, min_amount, max_amount, annual_rate), `deposit_orders` (status: PENDING / APPROVED / REJECTED / EXECUTED, requested_by, approved_by, timestamps).

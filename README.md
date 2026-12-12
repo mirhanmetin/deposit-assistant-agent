@@ -75,7 +75,7 @@ The project runs at zero cost:
 
 Model IDs are configuration values (`ROUTER_MODEL`, `AGENT_MODEL`, `EMBEDDING_MODEL` in `.env`), so switching to another provider (OpenAI, Anthropic, Groq) only changes config. The LLM layer is provider-agnostic through LangChain chat models.
 
-Free-tier limits are low, so the app retries rate-limited calls (HTTP 429) with exponential backoff, and the eval runner paces its requests. Data sent on the free tier may be used by the provider to improve its products; this is acceptable here because every record is synthetic.
+Free-tier limits are low, so the app retries rate-limited (HTTP 429) and overloaded-model (HTTP 503) calls with exponential backoff, and the eval runner paces its requests. Data sent on the free tier may be used by the provider to improve its products; this is acceptable here because every record is synthetic.
 
 ## Project structure
 
