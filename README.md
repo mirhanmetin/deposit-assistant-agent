@@ -71,7 +71,7 @@ The project runs at zero cost:
 | --- | --- | --- |
 | Supervisor (routing) | Gemini Flash-Lite | Routing is a small classification task; the lightest model is fast and keeps free-tier quota for the agents |
 | Product / Account / Transaction agents | Gemini Flash | Reliable tool calling and reasoning on the free tier |
-| Embeddings (RAG) | Local multilingual sentence-transformers model | Free, runs offline, handles Turkish and English questions, no second API key |
+| Embeddings (RAG) | Local `paraphrase-multilingual-MiniLM-L12-v2` (sentence-transformers) | Free, runs offline, handles Turkish and English questions, no second API key |
 
 Model IDs are configuration values (`ROUTER_MODEL`, `AGENT_MODEL`, `EMBEDDING_MODEL` in `.env`), so switching to another provider (OpenAI, Anthropic, Groq) only changes config. The LLM layer is provider-agnostic through LangChain chat models.
 

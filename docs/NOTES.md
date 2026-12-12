@@ -226,3 +226,98 @@ checked that a read-then-write version fails it by executing twice.
 - New account ids are "highest + 1". This relies on SQLite allowing one writer at a time.
 - The seed builds IBANs from account numbers, so the 4 visible digits repeat the account id's.
 - PII masking here covers logs only and simple patterns; Task 9 handles model input.
+
+## Task 5: RAG
+
+### What was built
+- `rag/ingest.py` reads `data/docs/*.md`, cuts them into chunks, embeds each chunk with a local
+  model and rebuilds a ChromaDB collection.
+- `rag/retriever.py` has `search(query, k)`, which returns chunks with their source document
+  and section, best match first.
+- `rag/embeddings.py` wraps the model; `rag/store.py` holds the collection name and client.
+
+### How it works
+An embedding model turns a text into a list of 384 numbers, placed so that texts with similar
+meaning point in similar directions. Ingestion stores one such vector per chunk. A search embeds
+the question the same way and returns the chunks with the smallest cosine distance to it. The
+model is multilingual, so a Turkish question can find an English passage.
+
+### Chunking
+- One chunk per `##` section, starting with the document title and section heading, so a chunk
+  still says what it is about when read alone. A document with no sections is one chunk. The
+  text before the first section (the "fictional bank" disclaimer) joins that section.
+- No fixed-size windows or overlap. The documents total about 4,500 characters and each section
+  covers one topic; windows would cut rules and tables apart.
+- **The model reads at most 128 tokens** and silently ignores the rest. A longer section is
+  split between paragraphs or table rows. Every part repeats the title and heading, and table
+  rows also get the table header, so "40.00%" is never cut off from its column names.
+- A piece that cannot be split small enough raises an error instead of being truncated.
+- Only the rate sheet needs splitting (190 tokens), giving 23 chunks. Its first part is at 127
+  of 128 tokens. Text added there simply moves a row into the next part.
+
+### Choosing the embedding model
+The plan was to switch to `intfloat/multilingual-e5-small`: it reads 512 tokens and was trained
+to match questions to passages. We measured before deciding, and it did worse, so we kept
+`paraphrase-multilingual-MiniLM-L12-v2`.
+
+Method: 18 questions (9 English, each with a Turkish version; listed in `tests/test_rag.py`).
+"Top 1" / "top 3": a document that answers the question is ranked first / within the first
+three. Where the FAQ also answers a question, it counts as correct.
+
+**e5-small**, with its `query:` / `passage:` prefixes, rate sheet unsplit:
+
+| | top 1 | top 3 | MRR |
+| --- | --- | --- | --- |
+| English | 8/9 | 9/9 | 0.93 |
+| Turkish | 2/9 | 7/9 | 0.50 |
+| All | 10/18 | 16/18 | 0.71 |
+
+**MiniLM before the split** (rate sheet cut off at 128 tokens):
+
+| | top 1 | top 3 | MRR |
+| --- | --- | --- | --- |
+| English | 7/9 | 8/9 | 0.86 |
+| Turkish | 5/9 | 9/9 | 0.74 |
+| All | 12/18 | 17/18 | 0.80 |
+
+**MiniLM after the split** (current):
+
+| | top 1 | top 3 | MRR |
+| --- | --- | --- | --- |
+| English | 8/9 | 9/9 | 0.94 |
+| Turkish | 4/9 | 9/9 | 0.70 |
+| All | 12/18 | 18/18 | 0.82 |
+
+MRR (mean reciprocal rank) averages 1/rank: 1.0 means always first.
+
+How much to trust this:
+- **The set is small.** One question is worth 11 points in a language. Treat gaps of one or two
+  questions as noise.
+- **e5-small ranked one short English chunk first for most Turkish questions** (the "Interest"
+  section of the demand deposit terms), whatever they asked. That is the clearest signal here.
+  We did not investigate why, or try other e5 settings.
+- **The split did not help everywhere.** Turkish top 1 went from 5 to 4. The first section of
+  each document also changed order slightly (heading now before the disclaimer) between the two
+  MiniLM runs, so not every difference is due to the split.
+- **Turkish top 1 is weak** (4/9). The product agent should read the top 3 chunks, not just one.
+- The e5-small run cannot be repeated from the code: its prefix handling was removed.
+
+### Other choices
+- **Chroma and sentence-transformers directly**, no LangChain wrappers: the code is short.
+- **Our vectors only.** `embedding_function=None` stops Chroma loading its own model.
+- **Rebuild, not update.** Ingestion replaces the collection, so re-running never duplicates
+  and deleted text disappears. Embedding happens first, so a failure there keeps the old one.
+- **Model check.** The collection records its model; `search` refuses a different one, because
+  vectors from two models cannot be compared.
+- **Tests use the real model.** It is local, not an LLM. The first run downloads it.
+
+### Numbers from tools, explanations from documents
+- **Tools** give figures that depend on the case: the rate for an amount and term, returns,
+  balances.
+- **RAG** explains terms and rules: early withdrawal, maturity, insurance.
+
+Some figures exist only in documents, such as the 500,000 TRY insurance limit. So the output
+guardrail (Task 9) should also accept a number that appears verbatim in a chunk retrieved in
+the same run; otherwise correct, cited answers would be rejected. The weak point: the rate
+sheet is also a document, so a rate quoted from it would pass without a tool call. A test in
+`tests/test_seed.py` keeps the rate sheet equal to the database.

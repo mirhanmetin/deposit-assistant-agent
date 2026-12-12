@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     router_model: str = "gemini-3.5-flash-lite"
     agent_model: str = "gemini-3.8-flash"
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    chroma_path: Path = Path("data/chroma")
     google_api_key: SecretStr | None = None
     db_path: Path = Path("data/demo_bank.db")
     # Fictional Demo Bank rate. Decimal, never float: it is used in money calculations.

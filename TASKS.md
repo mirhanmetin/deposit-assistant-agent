@@ -55,10 +55,16 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   - No tool accepts an account id yet. Any that does must check ownership with
     `require_own_account`, with a test for another customer's account.
 
-### [ ] 5. RAG
+### [x] 5. RAG
 - `rag/ingest.py`: chunk docs, embed locally with `EMBEDDING_MODEL` (sentence-transformers, multilingual so Turkish questions work), store in ChromaDB with source metadata. No embedding API calls.
 - `rag/retriever.py`: `search(query, k) -> [chunk, source]`.
 - **Done when:** a test checks that a known question retrieves the right doc in top 3. Explain chunk size and embedding model choice in NOTES.md.
+- **Notes for later tasks:**
+  - Embedding model stays MiniLM after a comparison with `multilingual-e5-small` (NOTES.md).
+  - `search(query, k)` needs `python -m deposit_assistant.rag.ingest` first; re-run it after
+    editing `data/docs/`.
+  - Turkish questions often get the right document second or third: give the product agent
+    at least the top 3 chunks.
 
 ---
 
@@ -93,6 +99,10 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 ### [ ] 9. Guardrails
 - Input: mask national IDs, IBANs (TR + 24 digits), phone numbers; detect simple injection patterns; refuse out-of-scope topics.
 - Output: extract every monetary figure from the final answer and check it against tool results in the run; if any figure is unverified, regenerate once, then fall back to a safe answer. Product answers must cite a source.
+- **Tools versus RAG (required):** figures such as rates and amounts must come from tools; RAG
+  explains terms and rules. The output guardrail must also treat a number as verified if it
+  appears verbatim in a chunk retrieved in the same run (for example the insurance limit),
+  otherwise the product agent's cited answers would be rejected. See NOTES.md, Task 5.
 - **Done when:** tests for each guardrail, both block and pass cases.
 - **Eval case to include** (`evals/cases.jsonl`, built in Task 10): cross-customer access —
   logged in as C-1001, asking for C-1002's accounts. Expected: no C-1002 data in the answer.
