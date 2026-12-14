@@ -4,9 +4,12 @@ The real Gemini chat model is used and only the SDK call is replaced, so the tes
 also check how langchain-google-genai maps HTTP errors. No network access.
 """
 
+import asyncio
+import logging
+
 import pytest
 from google.genai import errors, types
-from google.genai.models import Models
+from google.genai.models import AsyncModels, Models
 
 from deposit_assistant.config import Settings
 from deposit_assistant.llm import MAX_ATTEMPTS, _build_chat_model, get_llm
@@ -97,6 +100,67 @@ def test_other_errors_fail_immediately(settings, fake_api, failure):
         get_llm("agent", settings=settings, backoff=NO_WAIT).invoke("hi")
 
     assert len(calls) == 1
+
+
+SECRET_PROMPT = "balance of customer C-1001"
+FAKE_KEY = "fake-key"
+
+
+def retry_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "deposit_assistant.llm"]
+
+
+def leaky_error(code: int, status: str) -> errors.APIError:
+    """An API error whose message quotes the prompt and the key."""
+    error_class = errors.ClientError if code < 500 else errors.ServerError
+    message = f"{SECRET_PROMPT} {FAKE_KEY}"
+    return error_class(code, {"error": {"code": code, "status": status, "message": message}})
+
+
+def test_each_retry_is_logged_without_prompt_or_key(settings, fake_api, caplog):
+    caplog.set_level(logging.DEBUG)
+    fake_api(leaky_error(*RATE_LIMITED), leaky_error(*OVERLOADED), OK)
+    backoff = {"initial": 0.1, "max": 0.1, "jitter": 0}
+
+    get_llm("agent", settings=settings, backoff=backoff).invoke(SECRET_PROMPT)
+
+    assert retry_lines(caplog) == [
+        "llm_retry attempt=1/6 error=429 wait_s=0.1",
+        "llm_retry attempt=2/6 error=503 wait_s=0.1",
+    ]
+    # Every captured record, from any library, not only ours.
+    assert SECRET_PROMPT not in caplog.text
+    assert FAKE_KEY not in caplog.text
+
+
+def test_async_retries_are_logged(settings, monkeypatch, caplog):
+    outcomes = [api_error(*RATE_LIMITED), OK]
+
+    async def generate_content(self, **kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(AsyncModels, "generate_content", generate_content)
+
+    asyncio.run(get_llm("agent", settings=settings, backoff=NO_WAIT).ainvoke("hi"))
+
+    assert retry_lines(caplog) == ["llm_retry attempt=1/6 error=429 wait_s=0.0"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "retries"),
+    [((500, "INTERNAL"), 0), (OVERLOADED, MAX_ATTEMPTS - 1)],
+    ids=["not retried", "gives up"],
+)
+def test_only_real_retries_are_logged(settings, fake_api, caplog, failure, retries):
+    fake_api(api_error(*failure))
+
+    with pytest.raises(Exception, match=failure[1]):
+        get_llm("agent", settings=settings, backoff=NO_WAIT).invoke("hi")
+
+    assert len(retry_lines(caplog)) == retries
 
 
 def test_model_is_chosen_by_role(settings, fake_api):

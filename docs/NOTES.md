@@ -20,7 +20,7 @@
   imports a Google class.
 
 ### How retry works
-`get_llm` wraps the model with LangChain's `.with_retry()`. When a call raises, a predicate
+`get_llm` wraps the model in LangChain's `RunnableRetry` (what `.with_retry()` builds). When a call raises, a predicate
 decides whether to try again:
 
 | Error | Retried? | Why |
@@ -33,6 +33,16 @@ Up to 6 attempts. The wait doubles each time (about 2, 4, 8, 16, 32 s) plus up t
 random jitter, so parallel callers do not all retry at the same moment. After the last
 attempt the original error is raised.
 
+Each retry is logged as a warning before the wait:
+
+    llm_retry attempt=1/6 error=429 wait_s=2.4
+
+`attempt` is the one that just failed. The line holds numbers only: no prompt, response, key or
+error message, since a message can quote the request. A call that fails for good logs nothing
+more, as the error is raised to the caller. `.with_retry()` has no hook for this, so `llm.py`
+subclasses `RunnableRetry` and overrides two private methods to pass `tenacity` a
+`before_sleep` callback. An upgrade that renames them would break the logging tests.
+
 Two things found by reading the installed `langchain-google-genai` 4.6.0:
 - **All 5xx errors are one class** (`GoogleAPIError`). Filtering by exception type would
   also retry a 500, so the predicate checks the status code.
@@ -44,8 +54,8 @@ Tools are passed to `get_llm(..., tools=[...])` because they must be bound to th
 *before* it is wrapped: the retry wrapper has no `bind_tools` method.
 
 ### Alternatives considered
-- **A hand-written `tenacity` decorator**: more control, but `.with_retry()` does the same
-  job and keeps the result a LangChain Runnable.
+- **A hand-written `tenacity` decorator**: more control, but LangChain's retry Runnable does
+  the same job and keeps the result a LangChain Runnable.
 - **The library's built-in retry**: retries more status codes than we want and is specific
   to one provider.
 - **`os.getenv` calls**: no validation or types, and settings scattered across modules.

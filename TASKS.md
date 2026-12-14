@@ -77,8 +77,8 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   - **The agent in `agents/single.py` can read any customer's accounts** (the model chooses
     `customer_id`). Do not connect it to any interface before Task 7 fixes this.
   - The graph is hand-built so that the model call goes through `get_llm`.
-  - The live conversation took 161 s; retries are not logged, so the cause is unknown. Task 10
-    paces eval calls and may want to log retries.
+  - The live conversation took 161 s; the cause is unknown. Retries have been logged since
+    `chore/retry-logging`, so a slow run now shows whether it was waiting.
 
 ### [ ] 7. Multi-agent graph
 - Supervisor routes to Product agent (RAG), Account agent (account tools), Transaction agent (prepare tool). Calculator available to Product and Account agents.
