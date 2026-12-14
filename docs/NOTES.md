@@ -398,3 +398,102 @@ until the output guardrail (Task 9), which must accept both `1,234.56` and `1.23
   The cause was not checked; backoff after rate limits is a guess, as retries are not logged.
 - One passing run shows that the wiring works, not how often the model behaves. Measuring that
   is the job of the evals (Task 10), which is also why no eval cases were added here.
+
+## Task 7: multi-agent graph
+
+### What was built
+- `graph.py`: the graph and `Assistant`, the only way to talk to it.
+- `agents/supervisor.py`: the router. `agents/specialist.py`: the model and tools loop.
+- `agents/tools.py`: the tools as models see them. `agents/session.py`: who is asking.
+- `agents/history.py`: what part of the conversation a model receives.
+- `tools/documents.py`: `search_documents`, document search as a logged bank tool.
+- Removed `agents/single.py`, which let the model choose any customer.
+
+### The graph
+
+```mermaid
+flowchart LR
+    S([START]) --> R{supervisor}
+    R --> P[product]
+    R --> A[account]
+    R --> T[transaction]
+    R --> O[other: fixed reply]
+    P <--> PT[[search_documents, get_rate,<br>calculate_deposit_return]]
+    A <--> AT[[list_customer_accounts, get_maturing_deposits,<br>calculate_deposit_return]]
+    T <--> TT[[prepare_deposit]]
+    P --> E([END])
+    A --> E
+    T --> E
+    O --> E
+```
+
+- **State** is the message list, this turn's `route` and `previous_route`.
+- **Supervisor:** one call to `ROUTER_MODEL` with structured output, so the reply is one of
+  four values. It sees the last 6 spoken messages (no tool calls or results, 500 characters
+  each) and the previous route, so "what about 181 days?" or "yes, go ahead" can be routed.
+  `previous_route` keeps the last specialist, so a "thanks" in between does not erase it.
+  A reply that is not a valid route becomes `other`.
+- **Other** is a fixed Turkish and English text: no second model call and no tools.
+- **One route per turn.** A mixed question gets one agent, which is told to answer its part
+  and say the rest can be asked next.
+- **Step limit:** 12 node runs per turn (router, then 5 tool rounds and an answer).
+
+### Why several agents
+Each model call carries only the tools and rules it needs: the product agent cannot read
+accounts, and only the transaction agent can prepare an order. That limit is in the code, not
+the prompt. The price is one extra router call per turn, on the cheap model. The alternative,
+one agent with every tool, is simpler and handles mixed questions, but gives every turn every
+capability.
+
+The specialists are plain nodes in one graph rather than subgraphs: they share the same
+messages, and one graph is easier to checkpoint and to interrupt in Task 8.
+
+### Session binding
+The model must not decide who the customer is. `Session(user_id, customer_id)` is passed as
+LangGraph **runtime context**. A tool wrapper declares a `runtime: ToolRuntime[Session]`
+parameter, which LangGraph fills in when it runs the tool and leaves out of the schema the
+model sees. A value the model sends for it, or for `customer_id`, is ignored. `requested_by`
+is the session's `user_id`.
+
+The alternative, `InjectedState`, would put identity into the saved conversation state.
+Runtime context is given fresh on every call and never stored.
+
+The customer id is also written into the agent's system prompt, so that asked about C-1002 it
+can say that it only sees C-1001. That sentence is help for the model, not the protection.
+
+**Nothing authenticates the session yet.** The caller of `Assistant.ask` is trusted to build it.
+
+### Memory
+A **checkpointer** saves the graph state after each step under a thread key. The next call
+with the same key continues from it. The key is `[user_id, customer_id, thread_id]`, so a
+reused or guessed thread id from another session finds nothing. `InMemorySaver` forgets
+everything on restart; Task 8 should revisit this if pending approvals must survive one.
+
+### What a model receives
+- **About the last 20 messages**, cut only before a user message, so a tool call is never
+  separated from its result. A single turn longer than that is kept whole. The thread keeps
+  everything; only the request is trimmed. This limits tokens per call, not their size.
+- **Repaired tool calls.** A crash or the step limit can save a call with no result, which the
+  API would reject on every later turn. An error result is added to the request.
+- Specialists share the history, so one may see calls of tools it does not have.
+
+### Rates
+The prompt says rates must come from a tool result, never from documents.
+`search_documents` can still return the rate sheet; only Task 9 will enforce this. It always
+returns 3 chunks.
+
+### Limits
+- Routing is a model's judgement. Mocked tests prove the wiring, not the accuracy; the evals
+  (Task 10) measure that, and no eval cases exist until then.
+- `prepare_deposit` creates a PENDING order with no pause for approval until Task 8. Only the
+  prompt stops the model from preparing the same order twice.
+- No input or output guardrails yet (Task 9): text goes to the model unmasked.
+
+### Testing
+- Mocked tests (`tests/test_graph.py`) replace only the Gemini SDK call, so routing, tool
+  binding, the graph, the checkpointer and the real tools run as in production.
+- `tests/test_graph_live.py` passed once on 2026-12-14: four turns routed to product, product,
+  account and transaction, with the expected figures and a PENDING order. It did not call
+  `search_documents`, so document search has not been exercised against the real model.
+- **That run took 28 minutes.** The six logged retries (all 503) waited about 21 s in total, so
+  backoff does not explain it. The cause is unknown. No request timeout is configured.

@@ -80,13 +80,24 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   - The live conversation took 161 s; the cause is unknown. Retries have been logged since
     `chore/retry-logging`, so a slow run now shows whether it was waiting.
 
-### [ ] 7. Multi-agent graph
+### [x] 7. Multi-agent graph
 - Supervisor routes to Product agent (RAG), Account agent (account tools), Transaction agent (prepare tool). Calculator available to Product and Account agents.
 - Use a checkpointer so conversations have memory per thread.
 - **Session binding (required):** `customer_id` and `requested_by` come from the authenticated
   session, injected by the graph. They must NOT appear in the tool schema the model sees.
   Test the schema. The Task 4 functions still take them as arguments.
 - **Done when:** routing works for one example of each type; NOTES.md explains the graph with a diagram.
+- **Notes for later tasks:**
+  - Talk to the graph through `graph.Assistant`; it scopes threads to the `Session`. Nothing
+    authenticates a session yet: the UI and API must.
+  - `agents/tools.py` is the only place tools are given to models.
+  - `InMemorySaver`: revisit in Task 8 only if pending approvals must survive a restart.
+  - `prepare_deposit` can create duplicate PENDING orders if the model calls it twice.
+  - Guardrails (Task 9) must cover the router's input too, not only the specialists'.
+- **Left open:**
+  - The live test passed but took 28 minutes (retry waits were only about 21 s). The cause is
+    unknown, and LLM calls have no request timeout. Look into it before the UI and evals.
+  - `search_documents` has not been exercised against the real model.
 
 ### [ ] 8. Human-in-the-loop (Maker-Checker)
 - Transaction agent calls `prepare_deposit`, then the graph interrupts and waits.

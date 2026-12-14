@@ -9,6 +9,7 @@ from langchain_core.exceptions import ModelAPIError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable
 from langchain_core.runnables.retry import ExponentialJitterParams, RunnableRetry
+from pydantic import BaseModel
 from tenacity import AsyncRetrying, RetryCallState, Retrying
 
 from deposit_assistant.config import Settings, get_settings
@@ -81,16 +82,22 @@ def get_llm(
     role: Role,
     *,
     tools: Sequence[Any] | None = None,
+    schema: type[BaseModel] | None = None,
     settings: Settings | None = None,
     backoff: ExponentialJitterParams = BACKOFF,
 ) -> Runnable:
     """Build the chat model for a role, wrapped in retry with exponential backoff.
 
-    Pass tools here: the retry wrapper is a plain Runnable without `bind_tools`.
+    Pass tools or an output schema here: the retry wrapper is a plain Runnable without
+    `bind_tools` or `with_structured_output`. With a schema, the reply is an instance of it.
     """
+    if tools and schema:
+        raise ValueError("pass tools or schema, not both")
     model: Runnable = _build_chat_model(role, settings or get_settings())
     if tools:
         model = model.bind_tools(tools)
+    if schema:
+        model = model.with_structured_output(schema)
     return _LoggedRetry(
         bound=model,
         retry_exception_types=is_transient_error,
