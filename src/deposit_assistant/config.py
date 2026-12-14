@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     chroma_path: Path = Path("data/chroma")
     google_api_key: SecretStr | None = None
+    # Longest wait for one Gemini request before it is retried.
+    llm_timeout_seconds: float = Field(default=90, gt=0)
     db_path: Path = Path("data/demo_bank.db")
     # Fictional Demo Bank rate. Decimal, never float: it is used in money calculations.
     withholding_rate: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)

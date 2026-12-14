@@ -96,7 +96,9 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   - Guardrails (Task 9) must cover the router's input too, not only the specialists'.
 - **Left open:**
   - The live test passed but took 28 minutes (retry waits were only about 21 s). The cause is
-    unknown, and LLM calls have no request timeout. Look into it before the UI and evals.
+    unknown. `chore/llm-timeout` added a 90 s request timeout and logs each call's duration,
+    so the next slow run shows which calls were slow. Slow replies from `gemini-3.8-flash`
+    have been seen since (36.6 s, and one timeout); check this before the UI and evals.
   - `search_documents` has not been exercised against the real model.
 
 ### [ ] 8. Human-in-the-loop (Maker-Checker)
@@ -137,6 +139,8 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 - Free-tier friendly: `--limit N` to run a subset, a configurable delay between cases, resume from the last finished case if a run stops on quota.
 - `ui.py`: Gradio chat + an "Approvals" tab listing PENDING orders with approve/reject.
 - **Done when:** evals run end to end; README shows the latest numbers and a screenshot or GIF.
+- **Note:** the eval cases must include product questions that require `search_documents` (for
+  example early withdrawal rules): the Task 7 live run never exercised document search.
 
 ---
 

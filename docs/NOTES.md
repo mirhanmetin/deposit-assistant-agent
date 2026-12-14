@@ -497,3 +497,22 @@ returns 3 chunks.
   `search_documents`, so document search has not been exercised against the real model.
 - **That run took 28 minutes.** The six logged retries (all 503) waited about 21 s in total, so
   backoff does not explain it. The cause is unknown. No request timeout is configured.
+
+## LLM timeouts and call duration (`chore/llm-timeout`)
+
+- Each Gemini request has a deadline, `LLM_TIMEOUT_SECONDS` (default 90). It is the `timeout`
+  field of `ChatGoogleGenerativeAI`, which the library turns into the HTTP client's timeout
+  and an `X-Server-Timeout` header. Other providers are not configured.
+- A timeout is retried like a 429 or 503 and logged as `error=timeout`. It arrives in two
+  forms: the HTTP client's own exception (`httpx2.ReadTimeout`, which the library does not
+  wrap, so `httpx2` is now a declared dependency), or HTTP 504 / 408 from the server. 504 used
+  to fail at once.
+- Every attempt, failed or not, logs `llm_call model=... seconds=...` and nothing else. It is
+  a LangChain callback on the chat model, so tool and structured-output calls are covered.
+- The HTTP client applies the timeout to each network wait, not to the whole call: a reply
+  that keeps trickling in could take longer.
+- Worst case for one call is now 6 attempts of 90 s plus about 62 s of waiting, roughly 10
+  minutes. A request that keeps timing out also uses quota on every attempt.
+- Seen live on 2026-12-14: a `gemini-3.8-flash` attempt ended at 89.3 s, was retried as a
+  timeout and the next one succeeded after 36.6 s. Attempts in the same run took 3.5 to 9.6 s
+  otherwise.
