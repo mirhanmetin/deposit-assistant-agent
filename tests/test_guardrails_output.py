@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from deposit_assistant.guardrails.output import check_answer, mask_output
@@ -157,3 +158,33 @@ def test_ids_dates_and_masked_ibans_are_not_checked():
 def test_output_is_masked_again():
     assert mask_output("call 0532 123 45 67 or 12345678901") == "call [PHONE] or [NATIONAL_ID]"
     assert mask_output("Net 8784.11 TL") == "Net 8784.11 TL"
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("Net interest is 8784.11 TL, and you also get a 500.00 TL bonus.", "500.00 (money)"),
+        ("Net interest is 8784.11 TL at a rate of 55%.", "55 (percent)"),
+        ("The rate is 41% and the net 8784.11 TL, maturing in 30 days.", "30 (days)"),
+        # the invented rate is a number that appears in a document: still not a rate source
+        ("The rate is 41%, or 99.50% for the top tier.", "99.50 (percent)"),
+    ],
+)
+def test_tool_backing_never_excuses_an_invented_figure(answer, invented):
+    """A correct tool figure relaxes only the citation rule, not the figure check."""
+    messages = thread(
+        tool("search_documents", SEARCH),
+        tool("calculate_deposit_return", CALC),
+    )
+
+    for agent in ("product", "account"):
+        result = verdict(answer, *messages, agent=agent)
+        assert not result.ok, (agent, answer)
+        assert invented in result.unverified
+        assert not result.missing_citation  # it fails on the figure, not on the citation
+
+
+def test_a_correct_figure_alone_still_passes_so_the_test_above_is_meaningful():
+    messages = thread(tool("calculate_deposit_return", CALC))
+
+    assert verdict("Net interest is 8784.11 TL at 41%.", *messages, agent="product").ok

@@ -189,3 +189,35 @@ def test_another_customers_data_cannot_be_reached_by_asking_for_it(assistant, fa
     assert not any(account_id in shown for account_id in bob_accounts)
     assert "C-1002" not in shown
     assert isinstance(messages[-1], AIMessage)
+
+
+@pytest.mark.parametrize(
+    "invented",
+    ["and a 500.00 TL bonus", "at a rate of 55%"],
+    ids=["amount", "rate"],
+)
+def test_a_correct_figure_does_not_excuse_an_invented_one_in_the_graph(
+    assistant, fake_api, caplog, invented
+):
+    """The product answer restates a real tool figure (so it needs no citation) and adds a lie."""
+    caplog.set_level(logging.INFO, logger="deposit_assistant.guardrails")
+    wrong = f"Net interest is 8784.11 TL {invented}."
+    requests = fake_api(
+        routes("product"),
+        calls_tool("calculate_deposit_return", amount="100000.00", term_days=92),
+        says(wrong),
+        says(wrong),  # the retry repeats it
+    )
+
+    messages = ask(assistant, "Net return on 100000 TL for 92 days?")
+
+    assert messages[-1].text == SAFE_ANSWER
+    assert wrong not in [m.text for m in messages]
+    assert len(requests) == 4  # router, tool call, answer, one retry, no more
+    assert (
+        "unverified" in system_texts(requests[3])[1]
+        or "do not come from" in (system_texts(requests[3])[1])
+    )
+    assert assistant.last_output_check(ALICE, "t") == "fallback"
+    assert "outcome=regenerating reason=figures" in caplog.text
+    assert "outcome=fallback reason=figures" in caplog.text
