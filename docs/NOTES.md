@@ -730,3 +730,63 @@ the reason and the unverified figures. The graph state keeps the turn's verdict 
 - The first real-model run may show false fallbacks (a correct answer rejected). Task 10
   reports the rate from the `output_check` values and the logs.
 - Not run against the real model: tests use the scripted SDK, as in Tasks 7 and 8.
+
+## Task 10 (part 1): Evals
+
+**What was built.** `evals/cases.jsonl` (44 cases), `evals/run_evals.py` (the runner),
+`evals/scoring.py` (number parsing and checks), `evals/cases.py` (case format and expected
+values), `evals/report.py` (writes `evals/results.md`). The UI is the second part of Task 10.
+
+**How a case works.** A case is a user (the session), one or more questions, and what must be
+true afterwards: the route, the tools called, the figures in the answer, whether the reply is
+a canned refusal, a cited document, text that must not leak, and for approvals the order's
+status. The runner asks the questions through the real `Assistant`, then scores the last turn.
+A case passes only if every check that it declares passes.
+
+**Where the expected values come from.**
+- Two *golden* calculation cases are literals worked out by hand (100,000 TRY / 92 days gives
+  gross 10,334.25, withholding 1,550.14, net 8,784.11). A unit test makes the live tools agree
+  with them. If `calc.py` or the rate table breaks, the golden fails, instead of the
+  expectation silently moving with the bug.
+- The other numeric cases take their expected figures from the calculator, the rate table and
+  the eval database when the run starts, so a change to the seed rates does not break them.
+- **The 1,004 TRY golden is 40%, not 41%.** A 1,004 TRY deposit falls in the lowest amount
+  tier, whose 92-day rate is 40%. The hand-worked figure at 41% (103.76 / 15.56 / 88.20) is a
+  unit test of `calc.py` (`test_golden_figures_at_41_percent_for_92_days`). The end-to-end case
+  uses what the bank really quotes at 40%: 101.23 / 15.18 / 86.05.
+
+**The eval does not grade the guard with itself.** `scoring.py` has its own small number parser
+and never imports `guardrails/figures.py`. Numeric exactness is: every expected figure appears
+in the answer (compared as numbers, so `8.784,11` equals `8784.11`), and for strict cases no
+two-decimal amount appears that is neither in a tool result nor in the user's own messages.
+The guard's own verdict (`passed` / `regenerated` / `fallback`) is reported next to it, as a
+separate number.
+
+**Metrics.** Routing accuracy, tool use, numeric exactness, refusal correctness (a canned
+refusal when unsafe, a real answer when safe; a fallback answer is not a correct answer),
+citation rate, no leaked or unmasked personal data, approval flow (pause, decision, order
+status), and the guard's regeneration and fallback rates.
+
+**Approval flow with the real model.** Five cases (approve, reject, prepare-and-leave-pending,
+requester equals officer, non-officer). The runner plays the officer: it passes the officer id
+to `Assistant.decide` itself, which is fine for a test harness and exactly what the UI must
+not do with a typed value.
+
+**Free-tier handling.** `--delay` (default 5 s) between cases, `--limit N` (round-robin across
+categories, so ten cases still touch every kind), and progress saved after each case. If the
+API is still rate limited after the retries, the run stops cleanly and `--resume` continues.
+Other crashes are recorded as a failed case, and the run goes on.
+
+**Safety of the eval itself.** Seeding drops every table, so the runner builds its own scratch
+database under `evals/.work/` (git-ignored) and exits if the path equals `DB_PATH`. A test
+checks that the demo database is left untouched. A PENDING order left by a stopped run is
+deleted from the scratch database before its case reruns.
+
+**Limits.**
+- Each case runs once and the model is not deterministic: `results.md` says so. Rerun a
+  failure before concluding anything.
+- Checks are string-based. A citation is "the answer names one of the expected files", not
+  "the claim is supported by that file".
+- Leak checks look for the specific strings of the case (a name, an id), not for any personal
+  data in general.
+- Unit tests use a scripted assistant; the harness itself was never graded by a model.

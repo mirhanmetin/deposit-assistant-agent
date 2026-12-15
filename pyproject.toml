@@ -32,7 +32,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["data"]  # lets tests import seed.py
+pythonpath = ["data", "evals"]  # lets tests import seed.py and the eval modules
 addopts = "--strict-markers -m 'not llm'"
 markers = ["llm: calls the real LLM API (excluded by default; run with: pytest -m llm)"]
 

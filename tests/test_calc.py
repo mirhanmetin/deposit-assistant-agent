@@ -139,3 +139,16 @@ def test_find_rate_without_a_matching_tier(amount, term_days):
 def test_find_rate_rejects_invalid_input(amount, term_days, error):
     with pytest.raises(error):
         find_rate(amount, term_days, RATES)
+
+
+@pytest.mark.parametrize(
+    ("principal", "expected"),
+    [
+        # Worked out by hand, not with calc.py: gross = principal x 0.41 x 92 / 365.
+        ("1004.00", ("103.76", "15.56", "88.20")),
+        ("100000.00", ("10334.25", "1550.14", "8784.11")),
+    ],
+)
+def test_golden_figures_at_41_percent_for_92_days(principal, expected):
+    result = calculate(principal)
+    assert (str(result.gross), str(result.withholding), str(result.net)) == expected

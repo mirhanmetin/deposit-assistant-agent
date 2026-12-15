@@ -20,3 +20,6 @@ data/chroma/
 
 # OS
 .DS_Store
+
+# eval working files (scratch database, progress)
+evals/.work/
