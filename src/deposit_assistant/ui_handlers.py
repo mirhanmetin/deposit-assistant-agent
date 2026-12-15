@@ -77,6 +77,11 @@ class DemoApp:
         # Kept as bytes for `hmac.compare_digest`; an empty PIN means "not configured".
         self._pin = officer_pin.encode() if officer_pin else None
 
+    @property
+    def officer_login_enabled(self) -> bool:
+        """False when no `OFFICER_PIN` is configured."""
+        return self._pin is not None
+
     # --- login -----------------------------------------------------------------------------
 
     def customer_choices(self) -> list[tuple[str, str]]:

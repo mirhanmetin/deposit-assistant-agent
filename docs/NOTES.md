@@ -1093,3 +1093,89 @@ added `mcp-types`, `pyjwt` and `sse-starlette` (and `pywin32`, Windows only) to 
 
 **Connecting Claude Desktop.** See the README. It is not tested here (no Claude Desktop in the
 test environment); the stdio subprocess test covers the same protocol path.
+
+## Task 12: FastAPI service
+
+**This is a demo login, not real authentication.** Anyone who can reach the port can pick any
+customer, and every officer shares one PIN (`OFFICER_PIN`). Nothing proves who a person is. A real
+deployment needs an identity provider and sessions issued by it. What the API does guarantee is
+the structure around the demo login, described below.
+
+**What was built.** `src/deposit_assistant/api.py` (the endpoints) and `api_security.py` (tokens,
+limits, locks; no web framework). Run it with `uv run python -m deposit_assistant.api`; it listens
+on `127.0.0.1:8000` (`API_HOST`, `API_PORT`).
+
+| Endpoint | Who | What |
+| --- | --- | --- |
+| `GET /health` | anyone | liveness |
+| `POST /login/customer` | anyone (demo) | `{customer_id}` returns a token |
+| `POST /login/officer` | anyone with the PIN | `{officer_id, pin}` returns a token |
+| `POST /logout` | any token | revokes it |
+| `POST /chat` | customer token | `{message, thread_id?}` returns the answer and any pending order |
+| `GET /chat/history` | customer token | the visible conversation |
+| `GET /approvals` | officer token | pending orders |
+| `POST /approvals/{id}` | officer token | `{decision: "approve" or "reject"}` |
+
+**Why this design**
+- *Identity is the token, nothing else.* At login the server makes a random token
+  (`secrets.token_urlsafe(32)`, 256 bits) and remembers, in memory, which `Login(role, user_id)` it
+  stands for. The client sends it as `Authorization: Bearer <token>`. Every request model uses
+  `extra="forbid"`, so a body that contains `customer_id`, `user_id`, `requested_by` or
+  `officer_id` is a 422 and never reaches the graph. The model never sees an identity either
+  (Task 7). Only a SHA-256 hash of each token is kept in memory.
+- *Roles are checked per endpoint.* Officer endpoints return 403 to a customer token, `/chat`
+  returns 403 to an officer token, a missing or unknown token is 401. Below that, `Assistant.decide`
+  and the tools check the officer role and "approver is not the requester" again, so a bug in this
+  layer still cannot approve an order wrongly (a test forges an officer token for a non-officer).
+- *No endpoint executes anything by itself.* The only way to `execute_deposit` is
+  `POST /approvals/{id}` through `Assistant.decide` (a test lists the routes).
+- *Reuse, not duplication.* Login and the constant-time PIN check are the demo UI's `DemoApp`
+  methods; conversation and approval are `Assistant`. The API borrows the UI's login class. A
+  shared auth module could replace that later. I added one read-only property to `DemoApp`
+  (`officer_login_enabled`) so the API can answer 503 when no PIN is configured.
+- *Token lifetime.* Customers 8 hours, officers 1 hour (`CUSTOMER_TOKEN_TTL_SECONDS`,
+  `OFFICER_TOKEN_TTL_SECONDS`). A restart forgets every token, like conversations (in-memory
+  checkpointer). Alternative: signed tokens (JWT) would survive a restart but cannot be revoked
+  without a server-side list anyway, and add a library for no demo benefit.
+
+**Limits, and why each exists**
+- *PIN lock:* 5 wrong PINs for one officer id, then 60 seconds of HTTP 429 (with `Retry-After`).
+  The count is kept for whatever id was typed, existing or not, and a wrong PIN and an unknown id
+  give the identical 401 text, so the endpoint cannot be used to find out which officer ids exist.
+  While locked even the right PIN gets 429, otherwise the lock would confirm a correct guess.
+- *Chat rate:* 20 `/chat` requests a minute per token (`API_CHAT_PER_MINUTE`), 429 beyond that,
+  because every chat call spends free-tier model quota. A refused request never reaches the model.
+- *Message size:* 2000 characters; `thread_id` is optional, 1 to 64 letters, digits, `-` or `_`.
+  A `thread_id` is safe to accept from the client because the graph keys every thread by
+  (user, customer, thread): the same id from another customer is another conversation.
+- *One question at a time per thread:* `Assistant` is synchronous and FastAPI runs these endpoints
+  in a thread pool, so two requests on one thread could interleave their messages. A table of 64
+  fixed locks ("striped": the lock is chosen by hashing the user and thread) serialises them. It
+  cannot grow however many thread ids clients invent. Two unrelated threads may occasionally share
+  a lock and wait for each other briefly; that is the price of a fixed size.
+- Every in-memory table (tokens, rate limits, PIN failures) has a maximum size. When one is full
+  the oldest entry is dropped: a flood of logins could log someone out, which a real deployment
+  would solve differently. For a localhost demo this is the simpler safe failure (no memory growth).
+
+**Secrets in logs.** Neither tokens nor the PIN are logged or put in a response; a test runs the
+whole flow at DEBUG level and searches the log for each of them. Errors from the model become a
+generic 503 (busy) or 500 and show only the exception type in the log, never its text.
+`/approvals` answers a refused decision with 409 and the tool's own refusal text (self-approval,
+not an officer, unknown or already decided order); it contains no customer data beyond the order.
+
+**Network.** The default bind is `127.0.0.1`; a non-loopback `API_HOST` logs a warning. In a
+container the process has to bind `0.0.0.0` to be reachable, and the port is then published only
+to `127.0.0.1` on the host (Task 13). There is no CORS configuration, so browsers on other origins
+cannot call it.
+
+**Known limits / left open**
+- A decision (`POST /approvals`) and a chat turn on the same customer's thread are not serialised
+  with each other (the lock is per thread and `decide` does not know the thread). The database
+  rules still hold; only the in-memory conversation could interleave. Part of the Task 10b area.
+- `DemoApp.login_officer` returns before the constant-time compare when the officer id is unknown,
+  so an unknown id is a few microseconds faster than a wrong PIN. The responses are identical and
+  the lock applies to both, so I judged this unexploitable over HTTP; noted, not changed.
+- Customer login is open: the list of customer ids is public in the demo UI anyway.
+- Tests use the mocked model only. No agent behaviour changed, so no eval cases were added and
+  `evals/run_evals.py` was not run (the Gemini quota is exhausted until the next day).
+- Task 12 was done before Task 10b at the owner's request (10b's regression evals need the model).

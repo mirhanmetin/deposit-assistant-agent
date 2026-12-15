@@ -223,11 +223,24 @@ Found while testing the UI by hand (2026-12-15). Recorded only; no code changed 
 - `mcp_server.py` exposes the same tools via the MCP Python SDK. Document how to connect it to Claude Desktop.
 - Optionally make the agents consume tools through MCP instead of direct imports.
 
-### [ ] 12. FastAPI
+### [x] 12. FastAPI
 - `POST /chat` (thread_id, message), `GET /approvals`, `POST /approvals/{id}` (approve | reject).
+- Built as: demo login endpoints, bearer tokens (8 h customers, 1 h officers), officer PIN lock
+  (5 wrong, 60 s, 429), 20 chat requests/min per token, per-thread lock. See `docs/NOTES.md`.
+- **Notes for later tasks:**
+  - The API borrows the UI's `DemoApp` login; a shared auth module could replace it later.
+  - It is a demo login, not real authentication. Binds to 127.0.0.1 by default (`API_HOST`).
+- **Left open:** done before Task 10b, at the owner's request (10b's regression evals need the real
+  model, Gemini quota exhausted until the next day). Mocked model only: no real model call, no
+  evals run. A decision and a chat turn on one customer's thread are not serialised with each other.
 
 ### [ ] 13. Docker
 - Dockerfile + docker-compose; one command runs API + UI.
+- **Note (from Task 12):** inside a container the API must bind to `0.0.0.0` (set `API_HOST`),
+  otherwise it is unreachable. Publish the port only to `127.0.0.1` on the host
+  (`127.0.0.1:8000:8000`), never `8000:8000`. The demo login is not real authentication, so the
+  port must not be exposed to a network. The same applies to the Gradio UI.
+- Task 10b (order state sync) is deliberately done after this task: its regression evals need the model.
 
 ### [ ] 14. Voice (optional) — DEFERRED, not part of the first release
 - **Reason:** speech input/output is a convenience on top of the chat UI and adds no safety or banking logic.

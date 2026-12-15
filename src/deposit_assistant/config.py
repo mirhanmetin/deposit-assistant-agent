@@ -23,6 +23,14 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=90, gt=0)
     # The demo UI's officer PIN. Unset means officer login is disabled. Never log it.
     officer_pin: SecretStr | None = None
+    # The HTTP API (demo login, not real authentication). Loopback by default; inside a container
+    # it has to bind to 0.0.0.0, published only to 127.0.0.1 on the host.
+    api_host: str = "127.0.0.1"
+    api_port: int = Field(default=8000, ge=1, le=65535)
+    customer_token_ttl_seconds: float = Field(default=8 * 3600, gt=0)
+    officer_token_ttl_seconds: float = Field(default=3600, gt=0)
+    # Every /chat call spends model quota: at most this many per token per minute.
+    api_chat_per_minute: int = Field(default=20, ge=1)
     db_path: Path = Path("data/demo_bank.db")
     # Fictional Demo Bank rate. Decimal, never float: it is used in money calculations.
     withholding_rate: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)

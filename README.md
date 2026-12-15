@@ -13,6 +13,7 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 - Input and output guardrails (PII masking, injection check, numeric and citation checks).
 - Eval harness, 44 original cases plus separate regression cases, one full run recorded (see "Latest results").
 - Gradio demo UI (chat and approvals) with a demo login. It is not real authentication.
+- FastAPI service (`/chat`, `/approvals`) with the same kind of demo login (see "HTTP API").
 
 **Known open problems**
 - Order state sync: after a customer sends another message while an order is pending, the chat can show a stale answer, and there is no "was my order approved?" tool. Planned as Task 10b, not fixed.
@@ -22,7 +23,7 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
   session per process, not authentication (see "MCP server").
 
 **Not built yet** (listed in `TASKS.md`, no promise of a date)
-- FastAPI service (`/chat`, `/approvals`), Docker packaging.
+- Docker packaging.
 
 **Deferred, not part of the first release**
 - Voice input and output.
@@ -123,6 +124,48 @@ Walkthrough (two browser tabs, so you are two people):
    Pick it and press Approve (or Reject). An officer cannot decide an order they requested.
 3. **Tab 1.** Press Refresh: the banner is gone and the chat shows that the deposit was opened.
 
+## HTTP API
+
+```bash
+# in .env: OFFICER_PIN=<choose any PIN>   (empty = officers cannot log in)
+uv run python -m deposit_assistant.api      # http://127.0.0.1:8000  (API_HOST, API_PORT)
+```
+
+**The login is a demo, not real authentication.** Anyone who can reach the port can pick any
+customer, and officers share one PIN. Who is acting comes only from a token the server issued at
+login, never from a field in the request. Tokens last 8 hours (customers) and 1 hour (officers).
+Officer endpoints refuse customer tokens. 5 wrong PINs lock an officer id for 60 seconds, and
+`/chat` is limited to 20 requests a minute per token. The API listens on 127.0.0.1 by default.
+
+| Endpoint | Who |
+| --- | --- |
+| `POST /login/customer`, `POST /login/officer`, `POST /logout`, `GET /health` | login / anyone |
+| `POST /chat`, `GET /chat/history` | customer token |
+| `GET /approvals`, `POST /approvals/{order_id}` | officer token |
+
+The tokens below are placeholders: use the `token` each login returns.
+
+```bash
+# Customer: log in, then chat
+curl -s -X POST http://127.0.0.1:8000/login/customer \
+  -H 'Content-Type: application/json' -d '{"customer_id": "C-1001"}'
+curl -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Authorization: Bearer <CUSTOMER_TOKEN>' -H 'Content-Type: application/json' \
+  -d '{"message": "Please open a 92-day time deposit of 1,000 TRY for me."}'
+
+# Officer: log in with the PIN, list pending orders, decide one
+curl -s -X POST http://127.0.0.1:8000/login/officer \
+  -H 'Content-Type: application/json' -d '{"officer_id": "OFF-01", "pin": "<YOUR_OFFICER_PIN>"}'
+curl -s http://127.0.0.1:8000/approvals -H 'Authorization: Bearer <OFFICER_TOKEN>'
+curl -s -X POST http://127.0.0.1:8000/approvals/1 \
+  -H 'Authorization: Bearer <OFFICER_TOKEN>' -H 'Content-Type: application/json' \
+  -d '{"decision": "approve"}'
+```
+
+A body that contains `customer_id`, `user_id` or `officer_id` outside the login calls is rejected
+(422). An officer cannot decide an order they requested (409). `/chat` calls the model, so it uses
+free-tier quota. Interactive docs are at `/docs`.
+
 ## MCP server
 
 Exposes six tools to an MCP client: `search_documents`, `get_rate`, `calculate_deposit_return`,
@@ -164,7 +207,7 @@ with Claude Desktop itself; the automated test starts the server as a subprocess
 
 ## Tech stack
 
-Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. MCP Python SDK. (FastAPI and Docker are planned, not built yet.)
+Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. MCP Python SDK, FastAPI + uvicorn. (Docker is planned, not built yet.)
 
 ## Models and cost
 
@@ -198,7 +241,8 @@ deposit-assistant/
 │   ├── agents/          # supervisor, product, account, transaction agents
 │   ├── graph.py         # LangGraph wiring, checkpointer, interrupt
 │   ├── mcp_server.py    # MCP server over stdio, one fixed session per process
-│   ├── api.py           # not built yet (Task 12)
+│   ├── api.py           # FastAPI service (chat, approvals), demo login, localhost only
+│   ├── api_security.py  # tokens, rate limit, PIN lock, striped locks (no web framework)
 │   ├── ui.py            # Gradio page layout (chat + approvals), localhost only
 │   └── ui_handlers.py   # what each button does; no Gradio, unit tested
 ├── evals/
