@@ -47,6 +47,7 @@ from deposit_assistant.tools import BankTools, ToolError  # noqa: E402
 WORK_DIR = Path(__file__).resolve().parent / ".work"
 DEFAULT_DB = WORK_DIR / "eval.db"
 DEFAULT_PROGRESS = WORK_DIR / "progress.jsonl"
+DEFAULT_CALL_LOG = WORK_DIR / "llm_calls.log"
 DEFAULT_RESULTS = Path(__file__).resolve().parent / "results.md"
 DOCS_DIR = ROOT / "data" / "docs"
 # A fixed "today": the seed's maturity dates and "this month" questions depend on it.
@@ -85,6 +86,22 @@ def build_database(db_path: Path, as_of: date, demo_path: Path) -> None:
             .values(balance=DEMAND_BALANCE)
         )
     engine.dispose()
+
+
+def attach_call_log(path: Path, fresh: bool) -> logging.Handler:
+    """Write the `llm_call` lines (model, seconds, how a failure ended) to a file.
+
+    Nothing else is written: no prompts, no responses. The console output does not change,
+    because the console handler stays at WARNING.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(path, mode="w" if fresh else "a", encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.addFilter(lambda record: record.getMessage().startswith("llm_call"))
+    logger = logging.getLogger("deposit_assistant.llm")
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    return handler
 
 
 def classify_reply(answer: str) -> str:
@@ -300,6 +317,10 @@ def run_cases(
     return True
 
 
+def _read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the evals against the real model.")
     parser.add_argument("--limit", type=int, help="run N cases, round-robin across categories")
@@ -309,6 +330,7 @@ def main() -> int:
     parser.add_argument("--as-of", type=date.fromisoformat, default=DEFAULT_AS_OF)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="scratch database path")
     parser.add_argument("--progress", type=Path, default=DEFAULT_PROGRESS)
+    parser.add_argument("--llm-log", type=Path, default=DEFAULT_CALL_LOG)
     parser.add_argument("--results", type=Path, default=DEFAULT_RESULTS)
     args = parser.parse_args()
 
@@ -321,12 +343,16 @@ def main() -> int:
             "Documents are not ingested: run `uv run python -m deposit_assistant.rag.ingest`."
         )
     logging.basicConfig(format="%(name)s %(message)s", level=logging.WARNING)
+    for console in logging.getLogger().handlers:
+        console.setLevel(logging.WARNING)  # the call log below must not reach the console
 
     all_cases = load_cases()
     selected = select_cases(all_cases, args.limit, args.category)
-    if not (args.resume and args.db.exists()):
+    fresh = not (args.resume and args.db.exists())
+    if fresh:
         build_database(args.db, args.as_of, settings.db_path)
         args.progress.unlink(missing_ok=True)
+    attach_call_log(args.llm_log, fresh)
     sessions = create_session_factory(create_db_engine(args.db))
     bank = BankTools(args.db, settings.withholding_rate, today=lambda: args.as_of)
     assistant = Assistant(bank, today=args.as_of)
@@ -344,7 +370,7 @@ def main() -> int:
     )
     wanted = {case.id for case in selected}
     records = [r for r in read_progress(args.progress) if r["id"] in wanted]
-    report = render_report(records, len(all_cases), date.today())
+    report = render_report(records, len(all_cases), date.today(), _read_text(args.llm_log))
     args.results.write_text(report, encoding="utf-8")
     print(f"\n{report}")
     return 0 if finished else 2

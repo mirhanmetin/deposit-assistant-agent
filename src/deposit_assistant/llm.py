@@ -50,6 +50,18 @@ def is_transient_error(error: BaseException) -> bool:
     return isinstance(error, ModelAPIError) and _status(error) == 503
 
 
+def failure_label(error: BaseException) -> str:
+    """A short label for a failed call: "429", "503", "504", "timeout" or "error".
+
+    Only a label, never the error's text, which can quote the request.
+    """
+    if isinstance(error, ModelRateLimitError) or _status(error) == 429:
+        return "429"
+    if isinstance(error, ModelAPIError) and _status(error) in (503, 504):
+        return str(_status(error))
+    return "timeout" if _is_timeout(error) else "error"
+
+
 def _log_retry(state: RetryCallState) -> None:
     """Log a retry before its wait.
 
@@ -99,11 +111,13 @@ class _LogDuration(BaseCallbackHandler):
         self._log(run_id)
 
     def on_llm_error(self, error, *, run_id: UUID, **kwargs) -> None:
-        self._log(run_id)
+        self._log(run_id, failure_label(error))
 
-    def _log(self, run_id: UUID) -> None:
+    def _log(self, run_id: UUID, failure: str | None = None) -> None:
         seconds = time.perf_counter() - self._started.pop(run_id)
-        logger.info("llm_call model=%s seconds=%.1f", self._model, seconds)
+        # Successful calls keep the short line; a failed one adds how it failed.
+        outcome = f" outcome={failure}" if failure else ""
+        logger.info("llm_call model=%s seconds=%.1f%s", self._model, seconds, outcome)
 
 
 def _build_chat_model(role: Role, settings: Settings) -> BaseChatModel:

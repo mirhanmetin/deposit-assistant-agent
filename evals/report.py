@@ -1,5 +1,7 @@
 """Turn the per-case records into `evals/results.md`."""
 
+import re
+import statistics
 from collections import Counter, defaultdict
 from datetime import date
 from typing import Any
@@ -14,6 +16,44 @@ METRICS = (
     ("No leaked or unmasked personal data", "leak"),
     ("Approval flow (pause, decision, order status)", "approval"),
 )
+
+
+_CALL = re.compile(r"llm_call model=(\S+) seconds=([\d.]+)(?: outcome=(\w+))?")
+FAILURES = ("timeout", "503", "504", "429")
+
+
+def call_stats(call_log: str) -> dict[str, dict[str, Any]]:
+    """Per model: durations of all calls and how many failed, from the `llm_call` lines."""
+    stats: dict[str, dict[str, Any]] = {}
+    for model, seconds, outcome in _CALL.findall(call_log):
+        entry = stats.setdefault(model, {"seconds": [], "failures": Counter()})
+        entry["seconds"].append(float(seconds))
+        if outcome:
+            entry["failures"][outcome] += 1
+    return stats
+
+
+def _call_table(call_log: str) -> list[str]:
+    stats = call_stats(call_log)
+    lines = ["", "## LLM call durations", ""]
+    if not stats:
+        return [*lines, "No calls were logged."]
+    lines += [
+        "Every call counts once, failed ones included (a timeout shows as a call of about the "
+        "request timeout). Only calls made while the runner's log was on are counted.",
+        "",
+        "| Model | Calls | Median s | Max s | Timeout | 503 | 504 | 429 | Other errors |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for model, entry in sorted(stats.items()):
+        seconds, failures = entry["seconds"], entry["failures"]
+        other = sum(failures.values()) - sum(failures[name] for name in FAILURES)
+        counts = " | ".join(str(failures[name]) for name in FAILURES)
+        lines.append(
+            f"| `{model}` | {len(seconds)} | {statistics.median(seconds):.1f} "
+            f"| {max(seconds):.1f} | {counts} | {other} |"
+        )
+    return lines
 
 
 def _ratio(done: int, total: int) -> str:
@@ -52,10 +92,21 @@ def _model_lines(records: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _backfill_lines(records: list[dict[str, Any]]) -> list[str]:
+    count = sum(1 for r in records if r.get("model_source"))
+    if not count:
+        return []
+    return [
+        f"- {count} cases have model names **backfilled from the earlier run logs**, not "
+        "recorded by the runner when they ran."
+    ]
+
+
 def render_report(
     records: list[dict[str, Any]],
     total_cases: int,
     run_date: date,
+    call_log: str = "",
 ) -> str:
     passed = sum(r["passed"] for r in records)
     lines = [
@@ -63,6 +114,7 @@ def render_report(
         "",
         f"- Date: {run_date.isoformat()}",
         *_model_lines(records),
+        *_backfill_lines(records),
         f"- Cases run: {len(records)} of {total_cases}"
         + ("" if len(records) == total_cases else " (partial run)"),
         f"- Cases passed (every check of the case): **{_ratio(passed, len(records))}**",
@@ -123,4 +175,5 @@ def render_report(
             f"| {record['id']} | {'pass' if record['passed'] else 'FAIL'} "
             f"| {record['route'] or '-'} | {guard_text} | {record['seconds']:.1f} |"
         )
+    lines += _call_table(call_log)
     return "\n".join(lines) + "\n"

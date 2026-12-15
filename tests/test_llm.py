@@ -250,7 +250,7 @@ def test_every_attempt_logs_model_and_seconds_only(settings, fake_api, caplog):
 
     lines = llm_lines(caplog, "llm_call")
     assert len(lines) == 2  # the failed attempt and the successful one
-    pattern = rf"llm_call model={re.escape(settings.agent_model)} seconds=\d+\.\d"
+    pattern = rf"llm_call model={re.escape(settings.agent_model)} seconds=\d+\.\d( outcome=503)?"
     assert all(re.fullmatch(pattern, line) for line in lines)
     assert SECRET_PROMPT not in caplog.text
     assert FAKE_KEY not in caplog.text
@@ -265,3 +265,24 @@ def test_duration_is_the_time_the_call_took(settings, fake_api, caplog, monkeypa
     get_llm("router", settings=settings).invoke("hi")
 
     assert llm_lines(caplog, "llm_call") == [f"llm_call model={settings.router_model} seconds=2.5"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "label"),
+    [
+        (api_error(*RATE_LIMITED), "429"),
+        (api_error(*OVERLOADED), "503"),
+        (api_error(504, "DEADLINE_EXCEEDED"), "504"),
+        (httpx2.ReadTimeout("slow"), "timeout"),
+    ],
+    ids=["429", "503", "504", "timeout"],
+)
+def test_a_failed_call_is_logged_with_how_it_failed(settings, fake_api, caplog, failure, label):
+    caplog.set_level(logging.INFO)
+    fake_api(failure, OK)
+
+    get_llm("agent", settings=settings, backoff=NO_WAIT).invoke("hi")
+
+    first, second = llm_lines(caplog, "llm_call")
+    assert first.endswith(f" outcome={label}")
+    assert "outcome" not in second

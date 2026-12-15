@@ -494,3 +494,52 @@ def test_every_progress_record_carries_the_models(tmp_path, tools, sessions, scr
     run([make_case(id="a"), make_case(id="b")], tmp_path, tools, sessions, None)
     for record in run_evals.read_progress(tmp_path / "progress.jsonl"):
         assert (record["router_model"], record["agent_model"]) == ("router-x", "agent-y")
+
+
+CALL_LOG = """\
+llm_call model=m-fast seconds=0.8
+llm_call model=m-fast seconds=1.0
+llm_call model=m-slow seconds=10.0
+llm_call model=m-slow seconds=90.0 outcome=timeout
+llm_call model=m-slow seconds=30.0
+llm_call model=m-slow seconds=0.6 outcome=503
+llm_call model=m-slow seconds=2.0 outcome=504
+llm_call model=m-slow seconds=1.0 outcome=429
+llm_call model=m-slow seconds=1.0 outcome=error
+"""
+
+
+def test_the_call_table_counts_calls_durations_and_failures_per_model():
+    text = render_report([ok_record("a")], 1, date(2026, 1, 1), CALL_LOG)
+    assert "| Model | Calls | Median s | Max s | Timeout | 503 | 504 | 429 | Other errors |" in text
+    assert "| `m-fast` | 2 | 0.9 | 1.0 | 0 | 0 | 0 | 0 | 0 |" in text
+    # 7 calls: median of 0.6 1.0 1.0 2.0 10.0 30.0 90.0 is 2.0
+    assert "| `m-slow` | 7 | 2.0 | 90.0 | 1 | 1 | 1 | 1 | 1 |" in text
+
+
+def test_the_report_without_a_call_log_says_so():
+    assert "No calls were logged." in render_report([ok_record("a")], 1, date(2026, 1, 1))
+
+
+def test_the_report_says_when_models_were_backfilled():
+    old = ok_record("old") | {"model_source": "backfilled from log"}
+    text = render_report([old, ok_record("new")], 2, date(2026, 1, 1))
+    assert "1 cases have model names **backfilled from the earlier run logs**" in text
+
+
+def test_the_call_log_file_holds_only_llm_call_lines(tmp_path):
+    import logging
+
+    path = tmp_path / "work" / "calls.log"
+    handler = run_evals.attach_call_log(path, fresh=True)
+    logger = logging.getLogger("deposit_assistant.llm")
+    old_level = logger.level
+    try:
+        logger.info("llm_call model=m seconds=1.5")
+        logger.warning("llm_retry attempt=1/6 error=503 wait_s=2.0")
+        logging.getLogger("deposit_assistant.tools").warning("tool=get_rate args=(secret)")
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+        handler.close()
+    assert path.read_text(encoding="utf-8") == "llm_call model=m seconds=1.5\n"

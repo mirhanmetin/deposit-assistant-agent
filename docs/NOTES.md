@@ -796,3 +796,13 @@ and `results.md` reads the models from the records, not from today's `.env`. If 
 changed the model, the report says "mixed" and counts the cases per model; records written
 before this change show as "not recorded". Found when `rate-01` had run on one agent model and
 the rest of the first ten on another.
+
+**Call durations and backfilled models.** The runner writes the `llm_call` lines (model name,
+seconds, and for a failed call how it failed: `timeout`, `503`, `504`, `429` or `error`) to
+`evals/.work/llm_calls.log`, git-ignored, and `results.md` has a table per model (calls, median,
+maximum, failures). Only a label is logged for a failure, never the error text, and the console
+output is unchanged. To get the label, `llm.py` now adds ` outcome=<label>` to the line of a
+failed call; successful calls log exactly as before. The log starts empty on a fresh run and is
+appended to on `--resume`; the first nine finished cases ran before it existed, so their calls
+are not in the table. Their model names were added to the progress file by hand from the earlier
+run logs and carry `"model_source": "backfilled from log"`; `results.md` says so.
