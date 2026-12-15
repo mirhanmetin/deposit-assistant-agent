@@ -107,8 +107,11 @@ def check_answer(text: str, messages: Sequence[AnyMessage], agent: str) -> Verdi
     tool_backed = evidence.rate_tool_used
     for figure in extract_figures(text):
         if figure.kind == "percent":
-            pool = evidence.rates
-        else:
+            pool = evidence.rates  # strict: a % figure must be a rate
+        elif figure.kind == "unitless":
+            # No unit to say what it is (a table cell): any figure of the evidence will do.
+            pool = evidence.rates | evidence.amounts | evidence.passages | evidence.user
+        else:  # money and days stay strict: an amount is never a rate
             pool = evidence.amounts | evidence.passages | evidence.user
         if not any(value in pool for value in figure.values):
             unverified.append(f"{figure.text} ({figure.kind})")

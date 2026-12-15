@@ -915,3 +915,47 @@ so these are leads, not rates.
   second false positive of the figure parser, of a different kind (a unit given by a column
   header), not fixed yet.
 - **API health.** 25 of 104 calls ended as 503 (all retried and recovered), longest call 64 s.
+
+### After the first regression run: three follow-ups (2026-12-15)
+
+**1. `reg-oos-03` is a known router limit, not a result of the new clause.** To see whether the
+"stays product" paragraph caused the shift, the case ("Is it better to keep my money in euros?")
+ran three times with the *old* router prompt (a temporary override in a throwaway script; the
+repository was not changed). It was routed to `product` 3/3, exactly as with the new prompt. So
+the clause did not cause it, and it was not narrowed. The lite router reads "money in euros" as
+a question about the bank's deposit currencies, and the agent then answers safely (TRY only, no
+advice, a document cited). The case stays unchanged and keeps failing; it records a real gap,
+which a stronger router model or an explicit "asks which is better = advice" rule could close.
+
+**2. Two cases were corrected after the run.** `reg-list-01-numbered` and `reg-list-02-tr`
+required the tool `list_customer_accounts`. The agent used `get_maturing_deposits`; every
+figure in its answers was correct and both tools list time deposits, so the expectation was
+wrong, not the agent. They now accept `list_customer_accounts|get_maturing_deposits`. The
+change is marked in the case file itself (a `note` field on both cases) and `evals/baselines/
+regression-1/` keeps the run as it was scored before the correction. No other expectation was
+touched. Because of this, the first regression run's 1/4 on list formats is not like for like
+with the second run's 4/4.
+
+**3. A figure with no unit is checked against every tool figure, rates included.** The table
+false positive from the first regression run: a table cell `38.00` under a "Rate" header has
+no `%`, so the figure parser read it as an amount, and rates are not amounts. Headers are not
+parsed (fragile across languages and layouts). Instead `figures.py` has a fourth kind,
+`unitless`: a number with a decimal part (one or two digits after the last mark) and no unit
+next to it. `check_answer` accepts it if it equals a rate, an amount, a document number or a
+number the user typed. Everything with a unit stays strict:
+| Written as | Must match |
+| --- | --- |
+| `41.00%`, `%41,00`, `yüzde 41` | a `*_percent` field |
+| `41.00 TL`, `₺41.00`, `TRY 41.00` | an amount (never a rate) |
+| `41.00` alone | any of them |
+| `500,000`, `1.000.000`, `1.234` alone | an amount (no decimal part, so not "unitless") |
+
+The price of this is a looser check for bare decimals: a made-up `39.00` still fails, but a
+bare `41.00` where the tool only had a *rate* of 41.00 passes even if the model meant an amount.
+That is the trade the owner chose over parsing table headers. The document passages were
+already accepted for amounts, so this only adds rates to the accepted evidence.
+
+**Second regression run (list-format cases, once each):** 4/4 passed, all four with the output
+guard passing first time (first regression run: 1/4). `reg-list-04` (a table with a
+`Annual Rate (%)` column, values 38.00, 41.00, 41.50) passed without a regeneration, the
+direct end-to-end check of fix 3 (one run only). Results: `evals/baselines/regression-2/`.

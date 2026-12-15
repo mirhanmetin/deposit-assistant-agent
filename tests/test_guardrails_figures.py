@@ -48,7 +48,7 @@ def test_amounts_and_day_counts():
     assert kinds("Net 8.784,11 TL after 92 gün") == [("money", D("8784.11")), ("days", D(92))]
     assert kinds("100000 TRY for a 181-day term") == [("money", D(100000)), ("days", D(181))]
     assert kinds("₺50.000 ve 50000 TL") == [("money", D(50000)), ("money", D(50000))]
-    assert kinds("maturity 108784.11") == [("money", D("108784.11"))]
+    assert kinds("maturity 108784.11") == [("unitless", D("108784.11"))]
 
 
 def test_dates_ids_and_plain_integers_are_not_figures():
@@ -127,3 +127,23 @@ def test_units_on_the_same_line_still_mark_the_figure(text, kind):
 def test_a_unit_on_another_line_does_not_mark_the_figure(text):
     # Such a number counts as an amount only if it has a decimal part, never as a percent.
     assert "percent" not in [f.kind for f in extract_figures(text)]
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("| A-0021 | 38.00 |", "unitless"),  # a table cell: no unit anywhere near it
+        ("balance 1.234,56", "unitless"),
+        ("38,5", "unitless"),
+        ("| 500,000 |", "money"),  # a thousands separator but no decimal part: still an amount
+        ("| 1.000.000 |", "money"),
+        ("| 1.234 |", "money"),  # three digits after a lone mark: a thousands group
+        ("38.00%", "percent"),
+        ("%38.00", "percent"),
+        ("38.00 TL", "money"),
+        ("₺38.00", "money"),
+        ("38.00 days", "unitless"),  # days only marks whole numbers
+    ],
+)
+def test_a_decimal_with_no_unit_is_unitless(text, kind):
+    assert [f.kind for f in extract_figures(text)][-1:] == [kind]

@@ -188,3 +188,44 @@ def test_a_correct_figure_alone_still_passes_so_the_test_above_is_meaningful():
     messages = thread(tool("calculate_deposit_return", CALC))
 
     assert verdict("Net interest is 8784.11 TL at 41%.", *messages, agent="product").ok
+
+
+# --- a number with no unit (a table cell) ------------------------------------------------------
+
+ACCOUNTS = {
+    "customer_id": "C-1001",
+    "accounts": [
+        {"account_id": "A-0021", "balance": "72800.00", "annual_rate_percent": "38.00"},
+        {"account_id": "A-0022", "balance": "483600.00", "annual_rate_percent": "41.50"},
+    ],
+}
+
+
+def test_a_unitless_decimal_that_is_only_a_rate_passes():
+    messages = thread(tool("list_customer_accounts", ACCOUNTS))
+    table = "| Account | Balance | Rate |\n| --- | --- | --- |\n| A-0021 | 72800.00 | 38.00 |"
+    assert verdict(table, *messages).ok
+    assert verdict("| A-0022 | 483600.00 | 41.50 |", *messages).ok
+
+
+def test_a_unitless_decimal_that_matches_nothing_still_fails():
+    messages = thread(tool("list_customer_accounts", ACCOUNTS))
+    result = verdict("| A-0021 | 72800.00 | 39.00 |", *messages)
+    assert not result.ok and result.unverified == ("39.00 (unitless)",)
+
+
+def test_a_percent_figure_must_still_be_a_rate():
+    # 41.00 exists, but only as an amount (not in a `*_percent` field).
+    messages = thread(tool("get_maturing_deposits", {"deposits": [{"amount": "41.00"}]}))
+    assert not verdict("The rate is 41.00%.", *messages).ok
+    assert not verdict("Faiz oranı %41.00.", *messages).ok
+    messages = thread(tool("get_rate", RATE))
+    assert verdict("The rate is 41.00%.", *messages).ok
+
+
+def test_an_amount_figure_must_still_be_an_amount_not_a_rate():
+    # 41.00 exists, but only as a rate.
+    messages = thread(tool("get_rate", RATE))
+    assert not verdict("You get 41.00 TL.", *messages).ok
+    assert not verdict("Tutar: 41.00 ₺", *messages).ok
+    assert verdict("100000.00 TL for 92 days.", *messages).ok

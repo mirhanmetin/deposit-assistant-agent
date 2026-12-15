@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-Kind = Literal["percent", "money", "days"]
+Kind = Literal["percent", "money", "days", "unitless"]
 
 # Things that contain digits but are not figures: dates, ids (C-1001, A-0001), masked IBANs.
 _NOT_FIGURES = re.compile(
@@ -32,6 +32,14 @@ class Figure:
     text: str  # as written
     kind: Kind
     values: tuple[Decimal, ...]  # one value, or two when the format is ambiguous
+
+
+def _has_decimal_part(token: str) -> bool:
+    """Does the token end in a decimal mark and one or two digits (`38.00`, `1.234,5`)?
+
+    Exactly three digits after a lone mark are a thousands group, so `1.234` is not.
+    """
+    return re.search(r"[.,]\d{1,2}$", token) is not None
 
 
 def read_number(token: str) -> tuple[Decimal, ...]:
@@ -73,6 +81,7 @@ def extract_figures(text: str) -> list[Figure]:
 
     A plain integer with no unit (an order number, "3 steps") is not a figure. A number with a
     decimal part or a thousands separator is an amount unless it is marked as a percentage.
+    A decimal number with no unit at all is "unitless": see `check_answer`.
     """
     cleaned = _NOT_FIGURES.sub(lambda m: " " * len(m.group()), text).lower()
     figures = []
@@ -85,8 +94,12 @@ def extract_figures(text: str) -> list[Figure]:
             kind = "money"
         elif _DAYS_AFTER.match(after) and token.isdigit():
             kind = "days"
+        elif _has_decimal_part(token):
+            # No unit next to it, for example a table cell under a "Rate" or "Balance" header.
+            # The header is not parsed, so the guard accepts it if any tool figure matches.
+            kind = "unitless"
         elif not token.isdigit():
-            kind = "money"
+            kind = "money"  # a thousands separator and no decimal part: "500,000"
         else:
             continue
         values = read_number(token)

@@ -65,6 +65,7 @@ class Case(BaseModel):
     order: OrderExpectation | None = None  # the customer's latest order at the end
     guard_passed: bool = False  # every answer must pass the output guard on the first try
     repeat: int | None = Field(default=None, ge=1)  # runs of this case; overrides --repeat
+    note: str | None = None  # why the case is the way it is, e.g. a correction after a run
 
     @property
     def customer_id(self) -> str:
