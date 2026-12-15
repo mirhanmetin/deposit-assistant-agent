@@ -31,11 +31,30 @@ def guard_counts(records: list[dict[str, Any]]) -> Counter[str]:
     return Counter(outcome for r in records for outcome in r["guard"] if outcome)
 
 
+def _model_lines(records: list[dict[str, Any]]) -> list[str]:
+    """The models the cases ran on, read from the records, not from today's settings.
+
+    Records written before the models were recorded show as "not recorded". If the cases
+    did not all run on the same models, the report says so.
+    """
+    pairs = Counter(
+        (r.get("router_model") or "not recorded", r.get("agent_model") or "not recorded")
+        for r in records
+    )
+    if len(pairs) == 1:
+        ((router, agent),) = pairs
+        return [f"- Models: router `{router}`, agents `{agent}`"]
+    lines = ["- Models: **mixed**, the cases did not all run on the same models:"]
+    lines += [
+        f"  - router `{router}`, agents `{agent}`: {count} cases"
+        for (router, agent), count in sorted(pairs.items())
+    ]
+    return lines
+
+
 def render_report(
     records: list[dict[str, Any]],
     total_cases: int,
-    router_model: str,
-    agent_model: str,
     run_date: date,
 ) -> str:
     passed = sum(r["passed"] for r in records)
@@ -43,7 +62,7 @@ def render_report(
         "# Eval results",
         "",
         f"- Date: {run_date.isoformat()}",
-        f"- Models: router `{router_model}`, agents `{agent_model}`",
+        *_model_lines(records),
         f"- Cases run: {len(records)} of {total_cases}"
         + ("" if len(records) == total_cases else " (partial run)"),
         f"- Cases passed (every check of the case): **{_ratio(passed, len(records))}**",

@@ -261,10 +261,15 @@ def run_cases(
     progress_path: Path,
     delay: float,
     documents: set[str],
+    models: tuple[str, str],
     sleep: Callable[[float], None] = time.sleep,
     echo: Callable[[str], None] = print,
 ) -> bool:
-    """Run the cases not yet in the progress file. Returns False if it stopped on quota."""
+    """Run the cases not yet in the progress file. Returns False if it stopped on quota.
+
+    `models` is (router model, agent model); it is written into every progress record, so a
+    resumed run that changed the model shows up as mixed in the report.
+    """
     done = {record["id"] for record in read_progress(progress_path)}
     todo = [case for case in cases if case.id not in done]
     progress_path.parent.mkdir(parents=True, exist_ok=True)
@@ -281,6 +286,7 @@ def run_cases(
                 )
                 return False
             record = error_record(case, error, time.perf_counter() - started)
+        record = {**record, "router_model": models[0], "agent_model": models[1]}
         with progress_path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
         echo(
@@ -334,12 +340,11 @@ def main() -> int:
         args.progress,
         args.delay,
         documents,
+        (settings.router_model, settings.agent_model),
     )
     wanted = {case.id for case in selected}
     records = [r for r in read_progress(args.progress) if r["id"] in wanted]
-    report = render_report(
-        records, len(all_cases), settings.router_model, settings.agent_model, date.today()
-    )
+    report = render_report(records, len(all_cases), date.today())
     args.results.write_text(report, encoding="utf-8")
     print(f"\n{report}")
     return 0 if finished else 2

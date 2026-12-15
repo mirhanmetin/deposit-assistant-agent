@@ -790,3 +790,9 @@ deleted from the scratch database before its case reruns.
 - Leak checks look for the specific strings of the case (a name, an id), not for any personal
   data in general.
 - Unit tests use a scripted assistant; the harness itself was never graded by a model.
+
+**Models in the records.** Every progress record stores the router and agent model it ran on,
+and `results.md` reads the models from the records, not from today's `.env`. If a resumed run
+changed the model, the report says "mixed" and counts the cases per model; records written
+before this change show as "not recorded". Found when `rate-01` had run on one agent model and
+the rest of the first ten on another.

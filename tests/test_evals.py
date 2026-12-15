@@ -370,6 +370,8 @@ def test_order_status_is_read_from_the_database(tools, sessions):
 
 def ok_record(case_id):
     return {
+        "router_model": "router-x",
+        "agent_model": "agent-y",
         "id": case_id,
         "category": "rate",
         "passed": True,
@@ -394,6 +396,7 @@ def run(cases, tmp_path, tools, sessions, evaluate_fn, sleeps=None):
         tmp_path / "progress.jsonl",
         delay=5,
         documents=DOCS,
+        models=("router-x", "agent-y"),
         sleep=sleeps.append,
         echo=lambda _: None,
     )
@@ -459,7 +462,7 @@ def test_the_report_shows_counts_models_date_failures_and_the_caveat():
         "failures": ["route was 'account', expected 'product'"],
         "guard": ["regenerated"],
     }
-    text = render_report([passing, failing], 44, "router-x", "agent-y", date(2026, 12, 15))
+    text = render_report([passing, failing], 44, date(2026, 12, 15))
     assert "2026-12-15" in text
     assert "`router-x`" in text and "`agent-y`" in text
     assert "Cases run: 2 of 44 (partial run)" in text
@@ -472,6 +475,22 @@ def test_the_report_shows_counts_models_date_failures_and_the_caveat():
 
 
 def test_the_report_without_failures_or_checks_does_not_divide_by_zero():
-    text = render_report([ok_record("a")], 1, "r", "a", date(2026, 1, 1))
+    text = render_report([ok_record("a")], 1, date(2026, 1, 1))
     assert "None." in text
     assert "n/a" in text  # metrics without a single case
+
+
+def test_report_flags_mixed_and_unrecorded_models():
+    old = {k: v for k, v in ok_record("old").items() if "model" not in k}
+    other = ok_record("new") | {"agent_model": "agent-z"}
+    text = render_report([old, ok_record("a"), other], 3, date(2026, 1, 1))
+    assert "**mixed**" in text
+    assert "agents `not recorded`: 1 cases" in text
+    assert "agents `agent-y`: 1 cases" in text and "agents `agent-z`: 1 cases" in text
+
+
+def test_every_progress_record_carries_the_models(tmp_path, tools, sessions, scripted):
+    scripted["b"] = RuntimeError("boom")
+    run([make_case(id="a"), make_case(id="b")], tmp_path, tools, sessions, None)
+    for record in run_evals.read_progress(tmp_path / "progress.jsonl"):
+        assert (record["router_model"], record["agent_model"]) == ("router-x", "agent-y")
