@@ -1,7 +1,8 @@
 """Run the eval cases against the real assistant and write `evals/results.md`.
 
 Usage: uv run python evals/run_evals.py [--limit N] [--category NAME] [--delay SECONDS]
-                                         [--resume] [--as-of YYYY-MM-DD]
+           [--resume] [--as-of YYYY-MM-DD] [--cases FILE]... [--only ID]... [--repeat N]
+           [--tag NAME] [--baseline PROGRESS_FILE]
 
 It calls the real Gemini API (free tier). It never touches the demo database: it builds its own
 scratch database under `evals/.work/` and refuses to run if asked to use the demo one.
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "data"), str(Path(__file__).resolve().parent)]
 
 import seed  # noqa: E402
-from cases import Case, Expectations, load_cases, select_cases  # noqa: E402
+from cases import CASES_PATH, Case, Expectations, load_selection, select_cases  # noqa: E402
 from report import render_report  # noqa: E402
 from scoring import cited_documents, missing_figures, unsupported_amounts  # noqa: E402
 from sqlalchemy import delete, select, update  # noqa: E402
@@ -45,9 +46,6 @@ from deposit_assistant.llm import is_transient_error  # noqa: E402
 from deposit_assistant.tools import BankTools, ToolError  # noqa: E402
 
 WORK_DIR = Path(__file__).resolve().parent / ".work"
-DEFAULT_DB = WORK_DIR / "eval.db"
-DEFAULT_PROGRESS = WORK_DIR / "progress.jsonl"
-DEFAULT_CALL_LOG = WORK_DIR / "llm_calls.log"
 DEFAULT_RESULTS = Path(__file__).resolve().parent / "results.md"
 DOCS_DIR = ROOT / "data" / "docs"
 # A fixed "today": the seed's maturity dates and "this month" questions depend on it.
@@ -130,10 +128,11 @@ def evaluate_case(
     expectations: Expectations,
     sessions: Callable[[], Any],
     documents: set[str],
+    run: int = 1,
 ) -> dict[str, Any]:
-    """Run one case and score it. Exceptions from the assistant propagate."""
+    """Run one case (its `run`-th repeat) and score it. Exceptions from the assistant propagate."""
     session = Session(user_id=case.user, customer_id=case.customer_id)
-    thread = f"eval-{case.id}"
+    thread = f"eval-{case.id}-{run}"
     started = time.perf_counter()
     guard: list[str | None] = []
     messages: list = []
@@ -188,6 +187,9 @@ def evaluate_case(
     for secret in case.forbid_thread:
         check("leak", secret not in everything, f"{secret!r} is in the stored thread")
 
+    if case.guard_passed:
+        check("guard", guard == ["passed"] * len(guard), f"output guard verdicts were {guard}")
+
     if case.pending is not None:
         waiting = assistant.pending_approval(session, thread)
         check(
@@ -215,6 +217,7 @@ def evaluate_case(
 
     return {
         "id": case.id,
+        "run": run,
         "category": case.category,
         "passed": all(checks.values()) if checks else True,
         "checks": checks,
@@ -248,9 +251,10 @@ def _clear_pending(sessions: Callable[[], Any], customer_id: str) -> None:
         )
 
 
-def error_record(case: Case, error: Exception, seconds: float) -> dict[str, Any]:
+def error_record(case: Case, error: Exception, seconds: float, run: int = 1) -> dict[str, Any]:
     return {
         "id": case.id,
+        "run": run,
         "category": case.category,
         "passed": False,
         "checks": {},
@@ -262,6 +266,11 @@ def error_record(case: Case, error: Exception, seconds: float) -> dict[str, Any]
         "seconds": round(seconds, 1),
         "error": type(error).__name__,
     }
+
+
+def plan_runs(cases: list[Case], repeat: int = 1) -> list[tuple[Case, int]]:
+    """Every (case, run number) to run. A case's own `repeat` beats the command line's."""
+    return [(case, run) for case in cases for run in range(1, (case.repeat or repeat) + 1)]
 
 
 def read_progress(path: Path) -> list[dict[str, Any]]:
@@ -279,6 +288,7 @@ def run_cases(
     delay: float,
     documents: set[str],
     models: tuple[str, str],
+    repeat: int = 1,
     sleep: Callable[[float], None] = time.sleep,
     echo: Callable[[str], None] = print,
 ) -> bool:
@@ -287,27 +297,27 @@ def run_cases(
     `models` is (router model, agent model); it is written into every progress record, so a
     resumed run that changed the model shows up as mixed in the report.
     """
-    done = {record["id"] for record in read_progress(progress_path)}
-    todo = [case for case in cases if case.id not in done]
+    done = {(record["id"], record.get("run", 1)) for record in read_progress(progress_path)}
+    todo = [(case, run) for case, run in plan_runs(cases, repeat) if (case.id, run) not in done]
     progress_path.parent.mkdir(parents=True, exist_ok=True)
-    for index, case in enumerate(todo, start=1):
+    for index, (case, run) in enumerate(todo, start=1):
         _clear_pending(sessions, case.customer_id)
         started = time.perf_counter()
         try:
-            record = evaluate_case(case, assistant, expectations, sessions, documents)
+            record = evaluate_case(case, assistant, expectations, sessions, documents, run=run)
         except Exception as error:
             if is_transient_error(error):
                 echo(
-                    f"Stopped on {case.id}: the API is rate limited or unavailable. "
-                    "Rerun with --resume."
+                    f"Stopped on {case.id} (run {run}): the API is rate limited or "
+                    "unavailable. Rerun with --resume."
                 )
                 return False
-            record = error_record(case, error, time.perf_counter() - started)
+            record = error_record(case, error, time.perf_counter() - started, run)
         record = {**record, "router_model": models[0], "agent_model": models[1]}
         with progress_path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
         echo(
-            f"[{index}/{len(todo)}] {case.id}: "
+            f"[{index}/{len(todo)}] {case.id} (run {run}): "
             f"{'PASS' if record['passed'] else 'FAIL'} ({record['seconds']}s)"
         )
         for reason in record["failures"]:
@@ -315,6 +325,17 @@ def run_cases(
         if index < len(todo):
             sleep(delay)
     return True
+
+
+def file_paths(tag: str | None) -> dict[str, Path]:
+    """Default work and result files. A tag gives a run its own, so it never overwrites another."""
+    suffix = f"-{tag}" if tag else ""
+    return {
+        "db": WORK_DIR / f"eval{suffix}.db",
+        "progress": WORK_DIR / f"progress{suffix}.jsonl",
+        "llm_log": WORK_DIR / f"llm_calls{suffix}.log",
+        "results": DEFAULT_RESULTS.with_name(f"results{suffix}.md"),
+    }
 
 
 def _read_text(path: Path) -> str:
@@ -325,16 +346,35 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run the evals against the real model.")
     parser.add_argument("--limit", type=int, help="run N cases, round-robin across categories")
     parser.add_argument("--category", help="run one category only")
+    parser.add_argument(
+        "--cases", type=Path, action="append", help="a cases file (repeatable; default cases.jsonl)"
+    )
+    parser.add_argument(
+        "--only", action="append", default=[], help="also run this case of cases.jsonl (repeatable)"
+    )
+    parser.add_argument(
+        "--repeat", type=int, default=1, help="runs of each case (a case's own wins)"
+    )
+    parser.add_argument(
+        "--tag", help="keep this run's files apart: work files and results-<tag>.md"
+    )
+    parser.add_argument(
+        "--baseline", type=Path, help="progress file of an earlier run, shown next to this one"
+    )
     # A case makes about 3 to 8 model calls, and the router and the agents share one model's
     # 15 requests per minute on the free tier: 25 s keeps even the heaviest case under it.
     parser.add_argument("--delay", type=float, default=25.0, help="seconds between cases")
     parser.add_argument("--resume", action="store_true", help="continue the previous run")
     parser.add_argument("--as-of", type=date.fromisoformat, default=DEFAULT_AS_OF)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="scratch database path")
-    parser.add_argument("--progress", type=Path, default=DEFAULT_PROGRESS)
-    parser.add_argument("--llm-log", type=Path, default=DEFAULT_CALL_LOG)
-    parser.add_argument("--results", type=Path, default=DEFAULT_RESULTS)
+    parser.add_argument("--db", type=Path, help="scratch database path")
+    parser.add_argument("--progress", type=Path)
+    parser.add_argument("--llm-log", type=Path)
+    parser.add_argument("--results", type=Path)
     args = parser.parse_args()
+    paths = file_paths(args.tag)
+    for name, path in paths.items():
+        if getattr(args, name) is None:
+            setattr(args, name, path)
 
     settings = get_settings()
     refuse_demo_database(args.db, settings.db_path)
@@ -348,7 +388,7 @@ def main() -> int:
     for console in logging.getLogger().handlers:
         console.setLevel(logging.WARNING)  # the call log below must not reach the console
 
-    all_cases = load_cases()
+    all_cases = load_selection(args.cases or [CASES_PATH], args.only)
     selected = select_cases(all_cases, args.limit, args.category)
     fresh = not (args.resume and args.db.exists())
     if fresh:
@@ -369,10 +409,15 @@ def main() -> int:
         args.delay,
         documents,
         (settings.router_model, settings.agent_model),
+        args.repeat,
     )
     wanted = {case.id for case in selected}
     records = [r for r in read_progress(args.progress) if r["id"] in wanted]
-    report = render_report(records, len(all_cases), date.today(), _read_text(args.llm_log))
+    baseline = read_progress(args.baseline) if args.baseline else None
+    planned = len(plan_runs(selected, args.repeat))
+    report = render_report(
+        records, planned, date.today(), _read_text(args.llm_log), baseline=baseline
+    )
     args.results.write_text(report, encoding="utf-8")
     print(f"\n{report}")
     return 0 if finished else 2

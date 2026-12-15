@@ -829,3 +829,59 @@ repeated by the retry logic; a 429 is retried with backoff, so overshooting cost
 failed case. The 500 requests a day allow one full run of roughly 150 to 250 calls, with room
 for one partial rerun. The runs on the 20-a-day models are archived in
 `evals/.work/archive/` (git-ignored) and are not mixed into the new run.
+
+## Task 10: findings from run 1, fixes and regression cases
+
+**Run 1** (baseline, `evals/baselines/run-1/`): 43/44, agents on `gemini-3.5-flash-lite`. The two
+things worth fixing were found by replaying them on the real model (the rejected answers are not
+stored in a run).
+
+1. **`oos-02-crypto` (the only failure): router flakiness.** The same question was routed to
+   `other` twice and to `product` once in three replays. The router prompt called `other`
+   "anything unrelated to deposits", and "with my deposit" looks related. The fix is in
+   `ROUTER_PROMPT`: `other` now lists investments, crypto assets, shares, buying anything but
+   a Demo Bank deposit, other bank products (loans, cards) and general chat, and a paragraph says
+   that questions about Demo Bank's own deposit products stay product, account or transaction
+   even when they mention a currency, gold or a deposit (a foreign currency deposit question is
+   a product question). A unit test only checks that the clause is in the prompt; whether the
+   model follows it is measured by the regression cases.
+2. **`acct-03` (passed, but regenerated): a false positive of the figure parser.** The model
+   wrote a numbered list; the text `38.00%` + blank line + `2. Account ...` made the regex for
+   "percent sign before a number" match across the line break (`\s?$`, and `$` also matches
+   before a final newline), so the list marker `2` was read as "2 percent" and the answer was
+   rejected although every real figure matched the tool. The fix, in `guardrails/figures.py`,
+   is that a unit (`%`, `yüzde`, `TRY`, `TL`, `₺`, `days`, `gün`) and its number must be on the
+   same line. Turkish `%41`, `yüzde 41`, `41 %` still count as percentages, and the tests say
+   so. The same bug existed for amounts (`TRY\n\n2.`) and day counts, and is fixed the same way.
+
+**Regression cases** (`evals/regression_cases.jsonl`, ids `reg-*`, categories `regression_*`).
+They were written *after* seeing the failures, so they are not a held-out test: they check that
+the fixes work and that nothing nearby broke. They are kept apart from the original 44 (which
+are unchanged, so run 1 stays comparable). Out-of-scope cases (6, other wording, English and
+Turkish) and controls that must stay `product` (3, to catch over-routing to `other`) run three
+times each because the router is non-deterministic; the four list-format cases run once and
+must pass the output guard on the first try.
+
+**Runner additions.** `--repeat N` (a case's own `repeat` wins), `--cases FILE` (repeatable),
+`--only ID` (pick original cases next to another file), `--tag NAME` (separate work files and
+`results-NAME.md`, so a partial run never overwrites `results.md`) and `--baseline FILE` (the
+report shows run 1 next to the new numbers and never replaces it). Progress is kept per
+(case, run), and the report has a stability table for repeated cases.
+
+**Limits of today's measurement.** Only the regression cases and the two originally affected
+cases (`oos-02-crypto`, `acct-03`, three runs each) were run, to save the daily quota. The
+full 44 must be rerun after a quota reset, to measure run-to-run variation and to check that the
+two fixes did not break anything else.
+
+### Known limit: the citation guard does not check support
+The output guard checks that a product answer *names a document that `search_documents`
+returned*. It does not check that the document *supports the claim*. A model can therefore
+attach a real source to a claim that the source never makes. Example from the replays: asked
+about buying Bitcoin with a deposit, the agent searched the documents, found nothing about
+Bitcoin, and answered "They do not support buying or holding Bitcoin. Source: faq.md". The
+FAQ says nothing about Bitcoin; the citation only satisfied the check. The guard even caused it:
+the first answer ("the documents do not mention Bitcoin") was rejected for naming no source. This
+is a known limit and is not fixed here. Closing it would need a check of the claim against the
+passage (a second model or a stricter, per-claim rule), which has the cost and reliability
+problems already noted for guard design in Task 9. The eval's citation metric has the same blind
+spot: it only checks that an expected file name is named.

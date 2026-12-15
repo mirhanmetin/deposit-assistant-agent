@@ -10,7 +10,14 @@ Choose the route for the user's latest message:
 - account: the customer's own accounts, balances and existing deposits, including when they
   mature and what they pay.
 - transaction: opening a new time deposit, or confirming or changing a request to open one.
-- other: greetings, thanks and anything unrelated to deposits.
+- other: greetings, thanks and general chat; investments, crypto assets and shares; buying
+  anything other than a Demo Bank deposit; other bank products such as loans and cards; and
+  anything else unrelated to Demo Bank deposits.
+
+Questions about Demo Bank's own deposit products (their terms, rates, accounts and orders) stay
+product, account or transaction even when they mention a currency, gold or a deposit: for
+example, whether a foreign currency deposit exists is a product question. Only the list above
+is other.
 
 A short follow-up such as "what about 181 days?" or "yes, go ahead" usually belongs to the
 previous route. Choose transaction when the user agrees to open a deposit that was discussed.

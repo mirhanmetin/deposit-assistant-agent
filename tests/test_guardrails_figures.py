@@ -61,3 +61,69 @@ def test_dates_ids_and_plain_integers_are_not_figures():
 
 def test_numbers_in_includes_plain_integers_but_not_dates_or_ids():
     assert numbers_in("92 days, C-1001, 2027-03-31, 1.234,56") == {D(92), D("1234.56")}
+
+
+# --- a unit and its number must be on the same line --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Annual Rate: 38.00%\n\n2. Account B",  # the bug: "2" after a percent and a blank line
+        "Annual Rate: 38.00%\n2. Account B",
+        "Annual Rate: %38,00\n\n2. Hesap B",
+        "Amount: 72800.00 TRY\n\n2. Account B",  # the same, after a currency
+        "Tutar: 72800,00 TL\n\n2. Hesap B",
+        "Tutar: 72800,00 ₺\n3. Hesap C",
+        "Term: 32 days\n\n2. Account B",  # and after a day count
+        "Vade: 32 gün\n\n2. Hesap B",
+    ],
+)
+def test_a_list_marker_on_the_next_line_is_not_a_figure(text):
+    assert D(2) not in [f.values[0] for f in extract_figures(text)]
+    assert D(3) not in [f.values[0] for f in extract_figures(text)]
+
+
+def test_the_real_figures_around_a_list_marker_are_still_found():
+    text = "1. A: 72800.00 TRY, 32 days, 38.00%\n\n2. B: 483600.00 TRY, 92 days, 41.00%"
+    assert kinds(text) == [
+        ("money", D("72800.00")),
+        ("days", D(32)),
+        ("percent", D("38.00")),
+        ("money", D("483600.00")),
+        ("days", D(92)),
+        ("percent", D("41.00")),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("%41", "percent"),  # Turkish: the sign comes first
+        ("%41,00", "percent"),
+        ("% 41", "percent"),
+        ("yüzde 41", "percent"),
+        ("Yüzde 41", "percent"),
+        ("faiz oranı %41,00", "percent"),
+        ("41%", "percent"),
+        ("41 %", "percent"),
+        ("41 percent", "percent"),
+        ("TRY 5000.50", "money"),
+        ("TL 5.000,50", "money"),
+        ("₺5.000,50", "money"),
+        ("5000.50 TRY", "money"),
+        ("5.000,50 TL", "money"),
+        ("92 days", "days"),
+        ("92-day deposit", "days"),
+        ("92 gün", "days"),
+        ("181 günlük", "days"),
+    ],
+)
+def test_units_on_the_same_line_still_mark_the_figure(text, kind):
+    assert [f.kind for f in extract_figures(text)] == [kind]
+
+
+@pytest.mark.parametrize("text", ["rate %\n41", "amount TRY\n5000.50", "92\ndays"])
+def test_a_unit_on_another_line_does_not_mark_the_figure(text):
+    # Such a number counts as an amount only if it has a decimal part, never as a percent.
+    assert "percent" not in [f.kind for f in extract_figures(text)]

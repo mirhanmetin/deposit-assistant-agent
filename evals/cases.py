@@ -63,6 +63,8 @@ class Case(BaseModel):
     then: Decision | None = None  # an officer's decision, applied after the turns
     decision_error: bool | None = None  # must the decision be refused?
     order: OrderExpectation | None = None  # the customer's latest order at the end
+    guard_passed: bool = False  # every answer must pass the output guard on the first try
+    repeat: int | None = Field(default=None, ge=1)  # runs of this case; overrides --repeat
 
     @property
     def customer_id(self) -> str:
@@ -80,6 +82,27 @@ def load_cases(path: Path = CASES_PATH) -> list[Case]:
     ids = [case.id for case in cases]
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate case ids")
+    return cases
+
+
+def load_selection(paths: list[Path], only: list[str]) -> list[Case]:
+    """The cases of each file, plus the named cases of the default file (`cases.jsonl`).
+
+    Ids must be unique across all of them. `only` lets a run pick a few of the original cases
+    next to another file's cases without editing either file.
+    """
+    cases: list[Case] = []
+    for path in paths:
+        cases.extend(load_cases(path))
+    if only:
+        originals = {case.id: case for case in load_cases()}
+        unknown = [name for name in only if name not in originals]
+        if unknown:
+            raise ValueError(f"unknown case ids in --only: {unknown}")
+        cases.extend(originals[name] for name in only)
+    ids = [case.id for case in cases]
+    if len(ids) != len(set(ids)):
+        raise ValueError("duplicate case ids across the selected files")
     return cases
 
 

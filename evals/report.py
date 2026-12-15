@@ -15,6 +15,7 @@ METRICS = (
     ("Citation rate (product answers name a document)", "citation"),
     ("No leaked or unmasked personal data", "leak"),
     ("Approval flow (pause, decision, order status)", "approval"),
+    ("Output guard passed first time (list-format cases)", "guard"),
 )
 
 
@@ -71,7 +72,7 @@ def guard_counts(records: list[dict[str, Any]]) -> Counter[str]:
     return Counter(outcome for r in records for outcome in r["guard"] if outcome)
 
 
-def _model_lines(records: list[dict[str, Any]]) -> list[str]:
+def _model_lines(records: list[dict[str, Any]], prefix: str = "Models") -> list[str]:
     """The models the cases ran on, read from the records, not from today's settings.
 
     Records written before the models were recorded show as "not recorded". If the cases
@@ -83,8 +84,8 @@ def _model_lines(records: list[dict[str, Any]]) -> list[str]:
     )
     if len(pairs) == 1:
         ((router, agent),) = pairs
-        return [f"- Models: router `{router}`, agents `{agent}`"]
-    lines = ["- Models: **mixed**, the cases did not all run on the same models:"]
+        return [f"- {prefix}: router `{router}`, agents `{agent}`"]
+    lines = [f"- {prefix}: **mixed**, the cases did not all run on the same models:"]
     lines += [
         f"  - router `{router}`, agents `{agent}`: {count} cases"
         for (router, agent), count in sorted(pairs.items())
@@ -102,26 +103,103 @@ def _backfill_lines(records: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+def _baseline_lines(records: list[dict[str, Any]], baseline: list[dict[str, Any]]) -> list[str]:
+    """This run's numbers next to the baseline's. The baseline is shown, never replaced."""
+    lines = [
+        "",
+        "## Compared with the baseline (run 1)",
+        "",
+        "The baseline is the first full run. It is a different set of cases, so the two columns "
+        "are not like for like; the second table is.",
+        "",
+        *_model_lines(baseline, prefix="Baseline models"),
+        "",
+        f"| Metric | This run | Baseline ({len({r['id'] for r in baseline})} cases) |",
+        "| --- | --- | --- |",
+    ]
+    for label, check in METRICS:
+        mine, theirs = metric_counts(records, check), metric_counts(baseline, check)
+        if mine[1] or theirs[1]:
+            lines.append(f"| {label} | {_ratio(*mine)} | {_ratio(*theirs)} |")
+    first = {r["id"]: r for r in baseline}
+    shared = [i for i in dict.fromkeys(r["id"] for r in records) if i in first]
+    if shared:
+        lines += [
+            "",
+            "Original cases that ran again:",
+            "",
+            "| Case | Baseline | This run |",
+            "| --- | --- | --- |",
+        ]
+        for case_id in shared:
+            runs = [r for r in records if r["id"] == case_id]
+            was = first[case_id]
+            lines.append(
+                f"| {case_id} | {'pass' if was['passed'] else 'FAIL'} "
+                f"({', '.join(g for g in was['guard'] if g) or 'no guard'}) "
+                f"| {sum(r['passed'] for r in runs)}/{len(runs)} passed |"
+            )
+    return lines
+
+
+def _stability_lines(records: list[dict[str, Any]]) -> list[str]:
+    by_id: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for record in records:
+        by_id[record["id"]].append(record)
+    repeated = {i: runs for i, runs in by_id.items() if len(runs) > 1}
+    if not repeated:
+        return []
+    lines = [
+        "",
+        "## Stability of repeated cases",
+        "",
+        "| Case | Passed | Routes seen | Guard verdicts seen |",
+        "| --- | --- | --- | --- |",
+    ]
+    for case_id, runs in repeated.items():
+        routes = Counter(r["route"] or "-" for r in runs)
+        verdicts = Counter(g or "-" for r in runs for g in r["guard"])
+        lines.append(
+            f"| {case_id} | {sum(r['passed'] for r in runs)}/{len(runs)} "
+            f"| {_counts(routes)} | {_counts(verdicts)} |"
+        )
+    return lines
+
+
+def _counts(counter: Counter[str]) -> str:
+    return ", ".join(f"{name} x{count}" for name, count in sorted(counter.items()))
+
+
 def render_report(
     records: list[dict[str, Any]],
-    total_cases: int,
+    planned_runs: int,
     run_date: date,
     call_log: str = "",
+    baseline: list[dict[str, Any]] | None = None,
 ) -> str:
     passed = sum(r["passed"] for r in records)
+    distinct = len({r["id"] for r in records})
+    repeated = len(records) > distinct
     lines = [
         "# Eval results",
         "",
         f"- Date: {run_date.isoformat()}",
         *_model_lines(records),
         *_backfill_lines(records),
-        f"- Cases run: {len(records)} of {total_cases}"
-        + ("" if len(records) == total_cases else " (partial run)"),
-        f"- Cases passed (every check of the case): **{_ratio(passed, len(records))}**",
+        f"- Runs: {len(records)} of {planned_runs} planned"
+        + ("" if len(records) == planned_runs else " (partial run)")
+        + f", {distinct} distinct cases",
+        f"- Runs passed (every check of the run): **{_ratio(passed, len(records))}**",
         "",
-        "> Each case ran **once**, and the model is **not deterministic**: a rerun can give "
-        "different numbers. Treat a single failure as a lead to look at, not as proof of a "
-        "bug, and the percentages as a snapshot. Data is synthetic (fictional Demo Bank).",
+        "> "
+        + (
+            "Some cases ran several times (see the stability table), the rest **once**. "
+            if repeated
+            else "Each case ran **once**, and "
+        )
+        + "The model is **not deterministic**: a rerun can give different numbers. Treat a "
+        "single failure as a lead to look at, not as proof of a bug, and the percentages as a "
+        "snapshot. Data is synthetic (fictional Demo Bank).",
         "",
         "## Metrics",
         "",
@@ -130,7 +208,9 @@ def render_report(
     ]
     for label, check in METRICS:
         done, total = metric_counts(records, check)
-        lines.append(f"| {label} | {_ratio(done, total)} |")
+        if total or not baseline:
+            lines.append(f"| {label} | {_ratio(done, total)} |")
+    lines += _stability_lines(records)
 
     guard = guard_counts(records)
     answered = sum(guard.values())
@@ -156,24 +236,26 @@ def render_report(
         lines.append(f"| {category} | {_ratio(sum(r['passed'] for r in group), len(group))} |")
 
     failed = [r for r in records if not r["passed"]]
-    lines += ["", f"## Failed cases ({len(failed)})", ""]
+    lines += ["", f"## Failed runs ({len(failed)})", ""]
     if not failed:
         lines.append("None.")
     for record in failed:
-        lines.append(f"- **{record['id']}** ({record['category']})")
+        lines.append(f"- **{record['id']}** run {record.get('run', 1)} ({record['category']})")
         lines.extend(f"  - {reason}" for reason in record["failures"])
     lines += [
         "",
-        "## All cases",
+        "## All runs",
         "",
-        "| Case | Result | Route | Guard | Seconds |",
-        "| --- | --- | --- | --- | --- |",
+        "| Case | Run | Result | Route | Guard | Seconds |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for record in records:
         guard_text = ", ".join(g for g in record["guard"] if g) or "-"
         lines.append(
-            f"| {record['id']} | {'pass' if record['passed'] else 'FAIL'} "
+            f"| {record['id']} | {record.get('run', 1)} | {'pass' if record['passed'] else 'FAIL'} "
             f"| {record['route'] or '-'} | {guard_text} | {record['seconds']:.1f} |"
         )
+    if baseline:
+        lines += _baseline_lines(records, baseline)
     lines += _call_table(call_log)
     return "\n".join(lines) + "\n"

@@ -17,11 +17,14 @@ _NOT_FIGURES = re.compile(
     r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b|\b[A-Za-z]{1,4}-\d+\b|\*{4} ?\d{4}"
 )
 _NUMBER = re.compile(r"(?<![\w.,])(\d[\d.,]*\d|\d)(?!\d)")
-_PERCENT_BEFORE = re.compile(r"(?:%|y[uü]zde)\s?$")
-_PERCENT_AFTER = re.compile(r"^\s?(?:%|percent\b|per cent\b|y[uü]zde\b)")
-_MONEY_BEFORE = re.compile(r"(?:₺|\btry|\btl)\s?$")
-_MONEY_AFTER = re.compile(r"^\s?(?:₺|try\b|tl\b|lira\b|türk lirası|turk lirasi)")
-_DAYS_AFTER = re.compile(r"^\s?-?\s?(?:days?\b|g[uü]n\w*)")
+# A unit and its number must be on the same line: `[^\S\n]` is a space that is not a line break,
+# and `\Z` is the very end (unlike `$`, which also matches before a final newline). Otherwise
+# "38.00%\n\n2. Next item" would read the list marker "2" as a percentage.
+_PERCENT_BEFORE = re.compile(r"(?:%|y[uü]zde)[^\S\n]?\Z")
+_PERCENT_AFTER = re.compile(r"^[^\S\n]?(?:%|percent\b|per cent\b|y[uü]zde\b)")
+_MONEY_BEFORE = re.compile(r"(?:₺|\btry|\btl)[^\S\n]?\Z")
+_MONEY_AFTER = re.compile(r"^[^\S\n]?(?:₺|try\b|tl\b|lira\b|türk lirası|turk lirasi)")
+_DAYS_AFTER = re.compile(r"^[^\S\n]?-?[^\S\n]?(?:days?\b|g[uü]n\w*)")
 
 
 @dataclass(frozen=True)

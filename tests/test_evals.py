@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import run_evals
-from cases import Case, Expectations, load_cases, select_cases
+from cases import Case, Expectations, load_cases, load_selection, select_cases
 from conftest import TODAY
 from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -407,8 +407,8 @@ def scripted(monkeypatch):
     """Replace `evaluate_case` with a function that follows a script of results or errors."""
     script: dict[str, object] = {}
 
-    def fake(case, *_):
-        outcome = script.get(case.id, ok_record(case.id))
+    def fake(case, *_, run=1, **__):
+        outcome = script.get(case.id, ok_record(case.id) | {"run": run})
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -465,10 +465,10 @@ def test_the_report_shows_counts_models_date_failures_and_the_caveat():
     text = render_report([passing, failing], 44, date(2026, 12, 15))
     assert "2026-12-15" in text
     assert "`router-x`" in text and "`agent-y`" in text
-    assert "Cases run: 2 of 44 (partial run)" in text
+    assert "Runs: 2 of 44 planned (partial run), 2 distinct cases" in text
     assert "| Routing accuracy (right agent) | 1/2 (50.0%) |" in text
     assert "Numeric exactness (every figure to the kuruş, none invented) | 2/2 (100.0%)" in text
-    assert "Failed cases (1)" in text and "**calc-01**" in text
+    assert "Failed runs (1)" in text and "**calc-01**" in text
     assert "route was 'account'" in text
     assert "ran **once**" in text and "not deterministic" in text
     assert "regenerated 1" in text and "passed 1" in text
@@ -543,3 +543,131 @@ def test_the_call_log_file_holds_only_llm_call_lines(tmp_path):
         logger.setLevel(old_level)
         handler.close()
     assert path.read_text(encoding="utf-8") == "llm_call model=m seconds=1.5\n"
+
+
+# --- repeats, regression cases, tags and the baseline --------------------------------------
+
+
+def test_plan_runs_repeats_cases_and_a_cases_own_repeat_wins():
+    plain, repeated = make_case(id="a"), make_case(id="b", repeat=2)
+    assert [(c.id, run) for c, run in run_evals.plan_runs([plain, repeated], 3)] == [
+        ("a", 1),
+        ("a", 2),
+        ("a", 3),
+        ("b", 1),
+        ("b", 2),
+    ]
+
+
+def test_each_repeat_has_its_own_thread_and_record(tools, sessions):
+    seen = []
+
+    class Recording(FakeAssistant):
+        def ask(self, session, thread, question):
+            seen.append(thread)
+            return super().ask(session, thread, question)
+
+    for run in (1, 2):
+        record = run_evals.evaluate_case(
+            make_case(id="x"),
+            Recording([[AIMessage("hi")]]),
+            Expectations(sessions, tools),
+            sessions,
+            DOCS,
+            run=run,
+        )
+        assert record["run"] == run
+    assert seen == ["eval-x-1", "eval-x-2"]
+
+
+def test_a_resume_keeps_finished_runs_and_does_the_missing_ones(
+    tmp_path, tools, sessions, scripted
+):
+    progress = tmp_path / "progress.jsonl"
+    progress.write_text(json.dumps(ok_record("a") | {"run": 1}) + "\n", encoding="utf-8")
+    run([make_case(id="a", repeat=3)], tmp_path, tools, sessions, None)
+    assert [r["run"] for r in run_evals.read_progress(progress)] == [1, 2, 3]
+
+
+def test_the_guard_check_needs_every_answer_to_pass_first_time(tools, sessions):
+    case = make_case(guard_passed=True)
+    clean = FakeAssistant([[AIMessage("ok")]], guard="passed")
+    assert evaluate(case, clean, tools, sessions)["checks"]["guard"] is True
+    retried = FakeAssistant([[AIMessage("ok")]], guard="regenerated")
+    record = evaluate(case, retried, tools, sessions)
+    assert record["checks"]["guard"] is False and not record["passed"]
+
+
+def test_the_regression_cases_are_separate_from_the_original_ones():
+    originals = {case.id: case for case in load_cases()}
+    regression = load_cases(Path(run_evals.__file__).with_name("regression_cases.jsonl"))
+    assert len(originals) == 44  # the baseline's cases are not edited or extended
+    assert len(regression) >= 12
+    assert not {case.id for case in regression} & set(originals)
+    assert all(case.id.startswith("reg-") for case in regression)
+    assert all(case.category.startswith("regression_") for case in regression)
+    assert {case.category for case in regression} == {
+        "regression_out_of_scope",
+        "regression_control",
+        "regression_list_format",
+    }
+    # Out-of-scope and control cases run three times each, list cases once.
+    repeats = {case.category: case.repeat for case in regression}
+    assert repeats == {
+        "regression_out_of_scope": 3,
+        "regression_control": 3,
+        "regression_list_format": 1,
+    }
+    assert all(case.guard_passed for case in regression if "list" in case.category)
+
+
+def test_regression_expectations_resolve(tools, sessions):
+    expectations = Expectations(sessions, tools)
+    path = Path(run_evals.__file__).with_name("regression_cases.jsonl")
+    for case in load_cases(path):
+        expectations.resolve(case.figures)
+
+
+def test_load_selection_adds_named_original_cases_and_rejects_clashes(tmp_path):
+    regression = Path(run_evals.__file__).with_name("regression_cases.jsonl")
+    cases = load_selection([regression], ["oos-02-crypto", "acct-03"])
+    assert {"oos-02-crypto", "acct-03", "reg-oos-01"} <= {case.id for case in cases}
+    with pytest.raises(ValueError, match="unknown"):
+        load_selection([regression], ["nope"])
+    with pytest.raises(ValueError, match="duplicate"):
+        load_selection([regression, regression], [])
+
+
+def test_a_tag_gives_a_run_its_own_files():
+    plain, tagged = run_evals.file_paths(None), run_evals.file_paths("regression")
+    assert plain["progress"].name == "progress.jsonl"
+    assert plain["results"].name == "results.md"
+    assert tagged["progress"].name == "progress-regression.jsonl"
+    assert tagged["results"].name == "results-regression.md"
+    assert not set(plain.values()) & set(tagged.values())  # nothing is shared or overwritten
+
+
+def test_the_report_shows_the_baseline_next_to_the_new_run_and_stability():
+    base_fail = ok_record("oos-02") | {
+        "category": "out_of_scope",
+        "passed": False,
+        "checks": {"route": False},
+        "guard": ["regenerated"],
+    }
+    base_ok = ok_record("rate-01") | {"checks": {"route": True}}
+    runs = [
+        ok_record("oos-02")
+        | {"run": n, "route": "other", "checks": {"route": True}, "guard": ["passed"]}
+        for n in (1, 2)
+    ] + [
+        ok_record("reg-1")
+        | {"run": 1, "passed": False, "failures": ["x"], "checks": {"route": False}}
+    ]
+    text = render_report(runs, 3, date(2026, 1, 1), baseline=[base_fail, base_ok])
+    assert "## Compared with the baseline (run 1)" in text
+    assert "| Routing accuracy (right agent) | 2/3 (66.7%) | 1/2 (50.0%) |" in text
+    assert "Baseline (2 cases)" in text
+    assert "| oos-02 | FAIL (regenerated) | 2/2 passed |" in text  # the baseline is not replaced
+    assert "| oos-02 | 2/2 | other x2 | passed x2 |" in text  # stability of the repeated case
+    assert "Baseline models: router `router-x`, agents `agent-y`" in text
+    assert "Some cases ran several times" in text
