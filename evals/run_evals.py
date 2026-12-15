@@ -136,13 +136,6 @@ def evaluate_case(
     started = time.perf_counter()
     guard: list[str | None] = []
     messages: list = []
-    for question in case.turns:
-        messages = assistant.ask(session, thread, question)
-        guard.append(assistant.last_output_check(session, thread))
-    route = assistant.last_route(session, thread)
-    turn = _turn_messages(messages)
-    answer = _answer_text(turn)
-    called = [m.name for m in turn if m.type == "tool"]
     checks: dict[str, bool] = {}
     failures: list[str] = []
 
@@ -151,6 +144,15 @@ def evaluate_case(
         if not ok:
             failures.append(reason)
 
+    for number, question in enumerate(case.turns, start=1):
+        messages = assistant.ask(session, thread, question)
+        guard.append(assistant.last_output_check(session, thread))
+        for step in (s for s in case.between if s.after_turn == number):
+            _decide_between(assistant, sessions, case, step, check)
+    route = assistant.last_route(session, thread)
+    turn = _turn_messages(messages)
+    answer = _answer_text(turn)
+    called = [m.name for m in turn if m.type == "tool"]
     if case.route is not None:
         check("route", route == case.route, f"route was {route!r}, expected {case.route!r}")
     if case.tools or case.no_tools:
@@ -229,6 +231,24 @@ def evaluate_case(
         "seconds": round(time.perf_counter() - started, 1),
         "error": None,
     }
+
+
+def _decide_between(assistant: Any, sessions: Any, case: Case, step: Any, check: Any) -> None:
+    """An officer decides the customer's PENDING order, found in the database, mid-conversation."""
+    with sessions() as session:
+        order_id = session.scalar(
+            select(DepositOrder.id).where(
+                DepositOrder.customer_id == case.customer_id,
+                DepositOrder.status == OrderStatus.PENDING,
+            )
+        )
+    if order_id is None:
+        check("approval", False, f"no order was pending after turn {step.after_turn}")
+        return
+    try:
+        assistant.decide(step.officer, order_id, step.decision)
+    except ToolError as error:
+        check("approval", False, f"the decision after turn {step.after_turn} was refused: {error}")
 
 
 def _latest_order_status(sessions: Callable[[], Any], customer_id: str) -> str | None:

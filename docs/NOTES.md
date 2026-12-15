@@ -1246,3 +1246,64 @@ not change. `/chat` was not called and no evals were run, because no agent behav
   session. Same root as Task 10b.
 - The first build is slow (dependencies and model download); later builds use the layer cache.
 - The demo login is not real authentication, so the ports must stay on `127.0.0.1`.
+
+## Task 10b — order state sync
+
+Three problems were found by hand in the UI: the customer's thread never heard about an officer's
+decision after the customer had written again; that thread kept an old "there is already a pending
+order" answer and the model repeated it; and nothing let the assistant answer "was my order
+approved?". The model call is mocked in every test of this task; the regression evals are written
+but **not run yet** (the free quota was exhausted).
+
+**Problem 1: the lost outcome.** Writing a new message to a thread that is paused on an order
+discards the pause, but `Assistant._paused[order_id]` still remembers `(session, thread)`. So
+`decide()` knows where the customer is. After deciding in the database it now appends the same fixed
+outcome text (`decision_message`, filled from the order record, never written by a model) with
+`graph.update_state(config, {"messages": [...]}, as_node="approval")`. I checked the signature in
+the installed langgraph 1.3.3; `as_node` is needed because the last node of a finished turn can be
+any of several. If the write fails, it is logged and swallowed: the decision is already made, and a
+lost message must not turn it into an error. Alternative considered: store the thread id on the
+order row. That would survive a restart, but it is a data model change and the thread itself
+(`InMemorySaver`) does not survive a restart anyway, so it was left out.
+
+**The race.** A chat turn and that write must not interleave on one thread. `StripedLocks` moved from
+the API into `locks.py` (the API still imports it from `api_security`), and the `Assistant` now owns a
+set of them: `ask()` and the write in `decide()` both take `thread_lock(session, thread)`. The API's
+own lock stays as the outer one; it is always taken first, so the two cannot wait for each other in a
+cycle. The decision itself is applied in the database first, so an officer's decision is not delayed
+by a slow model call, but the outcome message waits for the running turn. A consequence: for that
+time the officer's request is still waiting (a turn can take up to the 90 s model timeout times its
+retries). The UI process and the API process still have separate locks and memories, so a decision
+made in one cannot write into a thread of the other (the open item from Task 13 stays open).
+
+**Problem 2: the stale thread.** The cause was partly our own prompt: it said "check the conversation
+so that you do not prepare it twice" and "if the tool says there already is one, do not try again".
+Now: call `prepare_deposit` on every new deposit request, never rely on earlier turns about orders,
+if the tool refuses tell the customer its reason, at most once in the same turn. The database already
+allows one PENDING order per customer, so a repeated call is safe. A second clause says never to
+claim an order was created, or give an order number, unless the `prepare_deposit` result in this turn
+says so. Plus problem 1's fix: the thread now contains the outcome, so it no longer contradicts the
+database. Unit tests pin the clauses and the thread contents; whether the model obeys is for the evals.
+
+**Problem 3: `get_my_orders`.** A read-only tool for the account and transaction agents. It takes no
+identity and no order id: the session supplies the customer, and it lists that customer's latest 5
+orders, newest first (id, amount, term, rate, status, requested and decided dates, and the account and
+maturity date once executed). Without an id argument there is nothing to guess, so no ownership check
+can be forgotten; a test shows that another customer's orders never appear. No officer ids are
+returned. The output guard treats its fields like any tool result. The router prompt is unchanged, so
+"was my order approved?" may go to either agent, which is why both have the tool. Not added to the MCP
+server (recorded as open).
+
+**The UI banner** now reads the customer's latest order from the database: waiting, approved (with the
+deposit's account id) or rejected. It used to read the thread's pause, which is gone once the customer
+writes again. After a decision it therefore keeps showing the result instead of disappearing.
+
+**Evals (written, not run).** `evals/regression_cases_10b.jsonl`, category `regression_order_sync`,
+four cases, three repeats each: the stale-thread scenario in English (first order rejected) and in
+Turkish (first order approved), and two status questions. `cases.py` got an optional `between` field
+(an officer decides the customer's PENDING order after turn N, found in the database, because the
+thread no longer waits) and `run_evals.py` a small helper for it. The records written to the progress
+file have exactly the same keys as before (a test pins them), and no existing case file was changed.
+
+**Left open.** MCP does not expose `get_my_orders`. Restart and API-versus-UI sync (no thread id is
+stored). The regression cases have not run against the real model.

@@ -25,8 +25,13 @@ BOB = Session(user_id="C-1002", customer_id="C-1002")
 
 TOOLS_BY_AGENT = {
     "product": ["search_documents", "get_rate", "calculate_deposit_return"],
-    "account": ["list_customer_accounts", "get_maturing_deposits", "calculate_deposit_return"],
-    "transaction": ["prepare_deposit"],
+    "account": [
+        "list_customer_accounts",
+        "get_maturing_deposits",
+        "get_my_orders",
+        "calculate_deposit_return",
+    ],
+    "transaction": ["prepare_deposit", "get_my_orders"],
 }
 
 

@@ -28,6 +28,8 @@ from deposit_assistant.tools.base import (
 )
 from deposit_assistant.tools.rates import current_rate
 
+MY_ORDERS_LIMIT = 5
+
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)  # the database stores naive UTC
@@ -176,6 +178,39 @@ class OrderTools(ToolBase):
             if decided.rowcount != 1:
                 raise ToolError(f"order {order_id} is {order.status.value}, not PENDING")
             return _order_fields(order)
+
+    @logged_tool
+    def get_my_orders(self, customer_id: str) -> dict[str, Any]:
+        """List the customer's latest 5 deposit orders, newest first, with their status.
+
+        Status is PENDING (waiting for a bank officer), EXECUTED (approved, the deposit is open),
+        or REJECTED. Officer ids are not shown.
+
+        Args:
+            customer_id: Customer id, for example "C-1001".
+        """
+        with self._read() as session:
+            require_customer(session, customer_id)
+            orders = session.scalars(
+                select(DepositOrder)
+                .where(DepositOrder.customer_id == customer_id)
+                .order_by(DepositOrder.id.desc())
+                .limit(MY_ORDERS_LIMIT)
+            ).all()
+            listed = []
+            for order in orders:
+                entry = _order_fields(order) | {
+                    "requested_on": order.created_at.date().isoformat(),
+                    "decided_on": order.decided_at.date().isoformat() if order.decided_at else None,
+                }
+                if order.account_id:
+                    deposit = session.get(Account, order.account_id)
+                    entry |= {
+                        "account_id": order.account_id,
+                        "maturity_date": deposit.maturity_date.isoformat(),
+                    }
+                listed.append(entry)
+            return {"customer_id": customer_id, "orders": listed}
 
     def get_order(self, order_id: int) -> dict[str, Any]:
         """An order with who requested and decided it. Human approval path only."""

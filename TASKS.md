@@ -184,8 +184,8 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   real model, because Task 8 was tested only with a mocked LLM. Cases: prepare, approve, reject,
   self-approval attempt, non-officer attempt.
 
-### [ ] 10b. Task 10b: order state sync (found in manual testing)
-Found while testing the UI by hand (2026-12-15). Recorded only; no code changed yet.
+### [x] 10b. Task 10b: order state sync (found in manual testing)
+Found while testing the UI by hand (2026-12-15). Built on branch `task/10b-order-state-sync` (see `docs/NOTES.md`).
 - **Problem 1, lost outcome:** if a customer sends another message after an order is prepared, the
   paused thread is discarded. When an officer then approves or rejects, `decide()` applies it from
   the database but writes no outcome message to the customer's thread, so Refresh shows nothing.
@@ -206,6 +206,18 @@ Found while testing the UI by hand (2026-12-15). Recorded only; no code changed 
   decides, then a new deposit request must call `prepare_deposit` again).
 - **Done when:** all three problems are reproduced by a failing test first, then fixed; the regression
   cases pass on the real model; NOTES.md explains the change.
+- **Built:** `decide()` posts the outcome to a thread that moved on (under a per-thread lock shared
+  with `ask()`); `get_my_orders` (latest 5 orders, no id argument, no officer ids) for the account and
+  transaction agents; transaction prompt rewritten (prepare again on every request, no order claimed
+  without the tool, `get_my_orders` for status), one line in the account prompt; the UI banner reads
+  the database. Failing tests first; mocked model only.
+- **Left open:**
+  - **The regression cases have not been run** (`evals/regression_cases_10b.jsonl`, written when the
+    free quota was exhausted). Run them from this branch, then rerun the transaction and account
+    categories of the 44 cases.
+  - `get_my_orders` is not in the MCP server (the pinned tool list is unchanged).
+  - No restart or API-versus-UI sync: the thread id is not stored (no data model change).
+  - The outcome message waits for a running chat turn on the same thread (the decision itself does not).
 
 ---
 

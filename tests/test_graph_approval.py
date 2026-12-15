@@ -13,6 +13,7 @@ from google.genai import types
 from sqlalchemy import func, select
 from test_graph import (  # noqa: F401  (fixtures)
     ALICE,
+    BOB,
     ask,
     assistant,
     calls_tool,
@@ -291,3 +292,148 @@ def test_the_model_cannot_pass_an_officer_or_a_decision(assistant, fake_api, ses
 
     order_id = pending(assistant)["order_id"]
     assert order_state(sessions, order_id)[0] is OrderStatus.PENDING
+
+
+# --- Task 10b: order state sync -------------------------------------------------------------
+
+from threading import Thread  # noqa: E402
+
+APPROVED_TEXT = "Your order was approved"
+REJECTED_TEXT = "Your order was rejected"
+
+
+def moved_on(assistant, fake_api):
+    """Prepare an order, then send another message: the pause is discarded."""
+    prepare_order(assistant, fake_api)
+    order_id = pending(assistant)["order_id"]
+    fake_api(routes("other"))
+    ask(assistant, "thanks")
+    assert pending(assistant) is None
+    return order_id
+
+
+@pytest.mark.parametrize(
+    ("decision", "text"), [("approve", APPROVED_TEXT), ("reject", REJECTED_TEXT)]
+)
+def test_the_outcome_reaches_a_thread_that_moved_on(assistant, fake_api, decision, text):
+    order_id = moved_on(assistant, fake_api)
+
+    assistant.decide("OFF-01", order_id, decision)
+
+    last = assistant.messages(ALICE, "t")[-1]
+    assert last.type == "ai" and text in last.text
+
+
+def test_a_decision_is_not_written_twice_to_a_paused_thread(assistant, fake_api):
+    prepare_order(assistant, fake_api)
+    order_id = pending(assistant)["order_id"]
+
+    assistant.decide("OFF-01", order_id, "approve")
+
+    outcomes = [m for m in assistant.messages(ALICE, "t") if APPROVED_TEXT in m.text]
+    assert len(outcomes) == 1
+
+
+def test_the_outcome_is_not_written_to_another_customers_thread(assistant, fake_api):
+    order_id = moved_on(assistant, fake_api)
+    fake_api(routes("other"))
+    ask(assistant, "hello", session=BOB, thread="t")
+
+    assistant.decide("OFF-01", order_id, "approve")
+
+    assert not any(APPROVED_TEXT in m.text for m in assistant.messages(BOB, "t"))
+
+
+def test_a_failed_write_to_the_thread_does_not_undo_the_decision(
+    assistant, fake_api, sessions, monkeypatch
+):
+    order_id = moved_on(assistant, fake_api)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("checkpointer down")
+
+    monkeypatch.setattr(assistant.graph, "update_state", broken)
+
+    order = assistant.decide("OFF-01", order_id, "approve")
+
+    assert order["status"] == "EXECUTED"
+    assert order_state(sessions, order_id)[0] is OrderStatus.EXECUTED
+
+
+def test_a_second_decision_does_not_write_a_second_outcome(assistant, fake_api):
+    order_id = moved_on(assistant, fake_api)
+    assistant.decide("OFF-01", order_id, "approve")
+    before = len(assistant.messages(ALICE, "t"))
+
+    with pytest.raises(ToolError):
+        assistant.decide("OFF-03", order_id, "reject")
+
+    assert len(assistant.messages(ALICE, "t")) == before
+
+
+def test_the_outcome_waits_for_a_chat_turn_running_on_the_same_thread(
+    assistant, fake_api, sessions
+):
+    order_id = moved_on(assistant, fake_api)
+    lock = assistant.thread_lock(ALICE, "t")  # a chat turn holds it while it runs
+    lock.acquire()
+    worker = Thread(target=assistant.decide, args=("OFF-01", order_id, "approve"))
+    worker.start()
+    try:
+        worker.join(0.5)
+        assert worker.is_alive()  # blocked on the thread, not finished
+        assert not any(APPROVED_TEXT in m.text for m in assistant.messages(ALICE, "t"))
+    finally:
+        lock.release()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert APPROVED_TEXT in assistant.messages(ALICE, "t")[-1].text
+    assert order_state(sessions, order_id)[0] is OrderStatus.EXECUTED
+
+
+def test_a_chat_turn_takes_the_same_thread_lock(assistant, fake_api):
+    lock = assistant.thread_lock(ALICE, "t")
+    fake_api(routes("other"))
+    lock.acquire()
+    worker = Thread(target=ask, args=(assistant, "hello"))
+    worker.start()
+    worker.join(0.5)
+    assert worker.is_alive()
+    lock.release()
+    worker.join(5)
+    assert not worker.is_alive()
+
+
+def test_after_the_decision_a_new_request_reaches_prepare_deposit_again(
+    assistant, fake_api, sessions
+):
+    """The thread still holds the old 'already pending' answer; the model now also sees the
+    outcome, and the tool (not the thread) decides whether a second order is allowed."""
+    order_id = moved_on(assistant, fake_api)
+    assistant.decide("OFF-01", order_id, "reject")
+    requests = fake_api(
+        routes("transaction"),
+        calls_tool("prepare_deposit", amount="2000.00", term_days=92),
+        says("Your new order is waiting for approval."),
+    )
+
+    messages = ask(assistant, "please open 2000 TRY for 92 days")
+
+    assert [m.name for m in tool_messages(messages)][-1] == "prepare_deposit"
+    assert pending(assistant)["amount"] == "2000.00"
+    assert any(REJECTED_TEXT in text for text in texts_of(requests[-1]))
+
+
+def texts_of(request) -> list[str]:
+    return [part.text for content in request["contents"] for part in content.parts if part.text]
+
+
+def test_get_my_orders_is_session_bound_and_sees_the_decision(assistant, fake_api):
+    order_id = moved_on(assistant, fake_api)
+    assistant.decide("OFF-01", order_id, "approve")
+    fake_api(routes("account"), calls_tool("get_my_orders"), says("It was approved."))
+
+    messages = ask(assistant, "was my order approved?")
+
+    (result,) = [m for m in tool_messages(messages) if m.name == "get_my_orders"][-1:]
+    assert '"EXECUTED"' in result.text and f'"order_id": {order_id}' in result.text
