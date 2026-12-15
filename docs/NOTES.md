@@ -223,8 +223,8 @@ checked that a read-then-write version fails it by executing twice.
 ### Behaviour chosen
 - `prepare_deposit` also checks the balance, so officers do not get impossible orders.
   Pending orders do not reserve money, so execution checks again.
-- An order refused for insufficient balance stays APPROVED and can be retried.
-- A requester may reject (withdraw) their own order, but never approve it.
+- *(Changed in Task 8)* An order refused for insufficient balance becomes REJECTED, and a
+  requester can no longer withdraw their own order.
 - Execution uses the rate stored on the order, even if the rate table changed since.
 - `get_maturing_deposits` includes past maturities, flagged `already_matured`, because nothing
   pays them out automatically. A deposit maturing today is not flagged.
@@ -232,7 +232,7 @@ checked that a read-then-write version fails it by executing twice.
 ### Limits
 - **Nothing checks who is calling.** `customer_id`, `requested_by` and `approved_by` are
   ordinary arguments. Tasks 7 and 8 take them from the authenticated session.
-- There is no officer list, so any name that differs from the requester can approve.
+- *(Fixed in Task 8)* There was no officer list; now only rows of `officers` can decide.
 - New account ids are "highest + 1". This relies on SQLite allowing one writer at a time.
 - The seed builds IBANs from account numbers, so the 4 visible digits repeat the account id's.
 - PII masking here covers logs only and simple patterns; Task 9 handles model input.
@@ -516,3 +516,99 @@ returns 3 chunks.
 - Seen live on 2026-12-14: a `gemini-3.8-flash` attempt ended at 89.3 s, was retried as a
   timeout and the next one succeeded after 36.6 s. Attempts in the same run took 3.5 to 9.6 s
   otherwise.
+
+## Task 8: human-in-the-loop (Maker-Checker)
+
+### What was built
+- `officers` table (3 synthetic officers, `OFF-01` to `OFF-03`) and `require_officer`, the one
+  function that decides who counts as an officer.
+- `tools/orders.py`: `approve_order`, `reject_order` and `execute_deposit` now refuse a
+  non-officer; `get_order`, `check_decision` and `decide_order` are new (human path only).
+- `agents/approval.py`: the graph node that pauses for the officer.
+- `graph.py`: `Assistant.pending_approval` and `Assistant.decide`.
+- A partial unique index: at most one PENDING order per customer.
+
+### The flow
+
+```mermaid
+flowchart LR
+    T[transaction agent] <--> TT[[prepare_deposit]]
+    T -- "answered, and this turn prepared an order" --> A{{approval node:<br>interrupt, wait}}
+    T -- "no order prepared" --> E([END])
+    A -- "Assistant.decide(officer, order, approve or reject)" --> D[decide_order]
+    D --> M[outcome message to the thread]
+    M --> E
+```
+
+1. The customer asks; the transaction agent calls `prepare_deposit` (a PENDING order) and
+   tells the customer it is waiting. That is the last model call of the turn.
+2. Because this turn created an order, the graph goes to the `approval` node instead of ending.
+   The node calls LangGraph's `interrupt(...)`. The run stops and the state is saved by the
+   checkpointer. `ask()` returns normally, so the customer sees the "waiting" answer.
+3. An officer's client calls `Assistant.decide(officer_id, order_id, "approve" | "reject")`.
+   That resumes the thread with `Command(resume={...})`. The node runs `decide_order`, which
+   calls `approve_order` then `execute_deposit` (or `reject_order`), and adds a fixed message
+   with the outcome to the conversation. The text comes from the order record, not a model.
+
+**How `interrupt` works.** Calling it raises a special exception that the graph catches and
+saves. On resume LangGraph does not continue in the middle of the node: it runs the node again
+from the top, and this time `interrupt()` returns the resume value. Hence the rule in the node:
+nothing with side effects before `interrupt()` (only a read).
+
+I checked this against the installed source (`langgraph.types.interrupt`, `Command`,
+langgraph 1.3.3) and by tests, including a node that crashes after the resume and is resumed
+again.
+
+### Why the model cannot approve anything
+- It has no tool for approve, reject or execute (a test checks it).
+- The officer id and the decision are not tool arguments. They reach the node only through
+  `Assistant.decide`, as the resume value.
+- A text message such as "approve it as OFF-01" does nothing: a test sends it.
+- Session binding (`customer_id`, `requested_by` from the session, never in the schema the
+  model sees) was done in Task 7; its tests still pass and there is a new one for the
+  `approved_by` argument.
+
+### Decisions
+- **Officers are a table**, not config: they are data the tools check against, seedable and
+  usable by the API later.
+- **`decide()` works from the database.** `InMemorySaver` loses paused threads on restart, but
+  the PENDING order is in the database. `decide` first calls `check_decision`; if the order's
+  thread is still paused in memory it resumes it (so the customer's conversation gets the
+  outcome), otherwise it calls `decide_order` directly. A restart never strands an order. A
+  test does exactly that with a second `Assistant`.
+- **`check_decision` reuses the tools' own rules** (`require_officer`, the requester rule), so
+  there is one copy. It runs before anything changes, so a refused officer leaves the thread
+  paused and a different officer can still decide.
+- **Idempotent decisions.** `decide_order` runs each step only if the order is still at the
+  status before it: approve only if PENDING, execute only if PENDING or APPROVED. If approve
+  worked and execute crashed, a second call skips the approval and executes once;
+  `execute_deposit`'s own conditional `UPDATE` makes a double execution impossible anyway.
+  A test crashes the execution once and checks that exactly one account is opened.
+- **Balance re-checked at execution, order never stuck.** `execute_deposit` already debits
+  with `WHERE balance >= amount` inside the transaction. New: if that fails, the same
+  transaction marks the order REJECTED (`rejected_by` is the approving officer, `approved_by`
+  cleared because the table's check constraint requires it), then raises
+  `InsufficientBalanceError`. `decide_order` turns it into the outcome `rejected_no_funds`,
+  and the customer gets a message. Alternative: a new FAILED status. It would need a schema
+  change to the status check and says more, but needs more code in every later consumer.
+- **Only officers can reject, and never their own order.** The earlier "requester may
+  withdraw" rule is gone.
+- **Two `prepare_deposit` calls in one turn: one PENDING order per customer.** The tool
+  refuses a second one with a clear message, and a unique index
+  (`one_pending_order_per_customer`, `WHERE status = 'PENDING'`) enforces it even if two calls
+  run at the same moment. So a turn can create one order at most, and the pause covers it.
+  Alternative: pause for every new order. It needs several interrupts in one node, matched by
+  order, which is harder to reason about. The cost of my choice: a customer waits for the
+  first order to be decided before preparing another, and an order whose officer never acts
+  blocks that customer.
+
+### Limits and open items
+- **Officer identity is a plain argument.** It must come from an authenticated officer
+  session in the Gradio UI and in the API (Tasks 10 and 12), never from a typed value or from
+  a chat message. Nothing authenticates it yet: `decide()` trusts its caller.
+- The order-to-thread map is in memory. After a restart `decide` still works, but the
+  customer's thread gets no outcome message (the customer sees the result in the accounts).
+- Sending a new message in a paused thread discards the pause (LangGraph starts a new run);
+  the order stays PENDING and `decide` applies it from the database.
+- No eval cases yet: they are built in Task 10, and should include approval flows.
+- Not run against the real model: tests use the scripted SDK, as in Task 7.

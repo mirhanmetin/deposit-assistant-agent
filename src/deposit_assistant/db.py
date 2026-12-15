@@ -91,6 +91,15 @@ class Customer(Base):
     phone: Mapped[str] = mapped_column(String(20))
 
 
+class Officer(Base):
+    """A bank officer: the only kind of user who may approve or reject a deposit order."""
+
+    __tablename__ = "officers"
+
+    id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(100))
+
+
 class Account(Base):
     __tablename__ = "accounts"
     __table_args__ = (
@@ -150,6 +159,14 @@ class DepositOrder(Base):
 
     __tablename__ = "deposit_orders"
     __table_args__ = (
+        # At most one PENDING order per customer. The database enforces it, so two orders
+        # prepared at the same moment cannot both get in.
+        Index(
+            "one_pending_order_per_customer",
+            "customer_id",
+            unique=True,
+            sqlite_where=text("status = 'PENDING'"),
+        ),
         CheckConstraint("amount_kurus > 0", name="amount_positive"),
         CheckConstraint("term_days > 0", name="term_positive"),
         CheckConstraint(

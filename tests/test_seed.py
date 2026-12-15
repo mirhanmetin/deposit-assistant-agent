@@ -16,6 +16,7 @@ from deposit_assistant.db import (
     Customer,
     DepositOrder,
     DepositRate,
+    Officer,
     create_db_engine,
     create_session_factory,
 )
@@ -52,6 +53,7 @@ def test_row_counts(engine):
     assert types == {AccountType.DEMAND: 20, AccountType.TIME: 30}
     assert len(load(engine, DepositRate)) == 12
     assert load(engine, DepositOrder) == []
+    assert [o.id for o in load(engine, Officer)] == ["OFF-01", "OFF-02", "OFF-03"]
 
 
 def test_seeding_twice_gives_the_same_data(engine):

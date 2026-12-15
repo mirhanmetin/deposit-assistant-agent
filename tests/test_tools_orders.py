@@ -6,9 +6,11 @@ from threading import Barrier
 import pytest
 from conftest import TODAY
 from sqlalchemy import event, func, select
+from sqlalchemy.exc import IntegrityError
 
 from deposit_assistant.db import Account, AccountType, DepositOrder, OrderStatus
 from deposit_assistant.tools import ToolError
+from deposit_assistant.tools.orders import InsufficientBalanceError
 
 
 def prepare(tools, amount="60000.00"):
@@ -17,7 +19,7 @@ def prepare(tools, amount="60000.00"):
 
 def approved(tools, amount="60000.00"):
     order_id = prepare(tools, amount)
-    tools.approve_order(order_id, "checker")
+    tools.approve_order(order_id, "OFF-01")
     return order_id
 
 
@@ -68,7 +70,7 @@ def test_prepare_refusals_create_no_order(
 def test_approve_then_execute_opens_the_deposit(tools, sessions):
     order_id = approved(tools)
 
-    result = tools.execute_deposit(order_id, "checker")
+    result = tools.execute_deposit(order_id, "OFF-01")
 
     assert result["status"] == "EXECUTED"
     assert result["account_id"] == "A-0051"
@@ -83,14 +85,74 @@ def test_approve_then_execute_opens_the_deposit(tools, sessions):
         assert session.get(DepositOrder, order_id).account_id == "A-0051"
 
 
-@pytest.mark.parametrize("approver", ["maker", " Maker "])
-def test_self_approval_is_refused(tools, sessions, approver):
-    order_id = prepare(tools)
+@pytest.mark.parametrize("approver", ["OFF-02", " off-02 "])
+def test_self_approval_is_refused_even_for_an_officer(tools, sessions, approver):
+    order_id = tools.prepare_deposit("C-1001", "60000.00", 181, "OFF-02")["order_id"]
 
     with pytest.raises(ToolError, match="must not be the person"):
         tools.approve_order(order_id, approver)
 
     assert state(sessions, order_id)[0] is OrderStatus.PENDING
+
+
+@pytest.mark.parametrize("who", ["maker", "C-1001", "OFF-99", "", "  "])
+def test_a_non_officer_cannot_approve_reject_or_execute(tools, sessions, who):
+    pending = prepare(tools)
+    with pytest.raises(ToolError):
+        tools.approve_order(pending, who)
+    with pytest.raises(ToolError):
+        tools.reject_order(pending, who)
+    assert state(sessions, pending)[0] is OrderStatus.PENDING
+
+    tools.approve_order(pending, "OFF-01")
+    with pytest.raises(ToolError):
+        tools.execute_deposit(pending, who)
+    assert state(sessions, pending) == (OrderStatus.APPROVED, Decimal("100000.00"), 50)
+
+
+def test_a_requester_cannot_withdraw_their_own_order(tools, sessions):
+    order_id = tools.prepare_deposit("C-1001", "60000.00", 181, "OFF-02")["order_id"]
+
+    with pytest.raises(ToolError, match="must not be the person"):
+        tools.reject_order(order_id, "OFF-02")
+
+    assert state(sessions, order_id)[0] is OrderStatus.PENDING
+
+
+def test_officer_ids_are_stored_in_canonical_form(tools, sessions):
+    order_id = prepare(tools)
+
+    tools.approve_order(order_id, " off-01 ")
+
+    with sessions() as session:
+        assert session.get(DepositOrder, order_id).approved_by == "OFF-01"
+    assert tools.execute_deposit(order_id, "OFF-01")["status"] == "EXECUTED"
+
+
+def test_only_one_order_per_customer_can_be_pending(tools, sessions):
+    first = prepare(tools, "1000.00")
+
+    with pytest.raises(ToolError, match="already has an order waiting"):
+        prepare(tools, "2000.00")
+    assert tools.prepare_deposit("C-1002", "1000.00", 181, "maker")["status"] == "PENDING"
+
+    tools.reject_order(first, "OFF-01")  # a decided order frees the customer
+    assert prepare(tools, "2000.00") != first
+
+
+def test_the_database_itself_refuses_a_second_pending_order(tools, sessions):
+    prepare(tools)
+
+    with pytest.raises(IntegrityError), sessions.begin() as session:
+        session.add(
+            DepositOrder(
+                customer_id="C-1001",
+                amount=Decimal("1000.00"),
+                term_days=92,
+                annual_rate=Decimal("0.4"),
+                requested_by="maker",
+            )
+        )
 
 
 @pytest.mark.parametrize("approver", ["maker", "someone-else", ""])
@@ -107,41 +169,115 @@ def test_execute_refuses_a_pending_order(tools, sessions):
     order_id = prepare(tools)
 
     with pytest.raises(ToolError, match="PENDING, not APPROVED"):
-        tools.execute_deposit(order_id, "checker")
+        tools.execute_deposit(order_id, "OFF-01")
 
     assert state(sessions, order_id) == (OrderStatus.PENDING, Decimal("100000.00"), 50)
 
 
 def test_a_rejected_order_cannot_be_approved_or_executed(tools, sessions):
     order_id = prepare(tools)
-    assert tools.reject_order(order_id, "checker")["status"] == "REJECTED"
+    assert tools.reject_order(order_id, "OFF-01")["status"] == "REJECTED"
 
     with pytest.raises(ToolError, match="REJECTED, not PENDING"):
-        tools.approve_order(order_id, "checker")
+        tools.approve_order(order_id, "OFF-01")
     with pytest.raises(ToolError, match="REJECTED, not APPROVED"):
-        tools.execute_deposit(order_id, "checker")
+        tools.execute_deposit(order_id, "OFF-01")
 
     assert state(sessions, order_id) == (OrderStatus.REJECTED, Decimal("100000.00"), 50)
 
 
 def test_an_order_executes_only_once(tools, sessions):
     order_id = approved(tools, "10000.00")
-    tools.execute_deposit(order_id, "checker")
+    tools.execute_deposit(order_id, "OFF-01")
 
     with pytest.raises(ToolError, match="EXECUTED, not APPROVED"):
-        tools.execute_deposit(order_id, "checker")
+        tools.execute_deposit(order_id, "OFF-01")
 
     assert state(sessions, order_id) == (OrderStatus.EXECUTED, Decimal("90000.00"), 51)
 
 
-def test_insufficient_balance_leaves_the_order_approved(tools, sessions):
+def test_insufficient_balance_at_execution_rejects_the_order(tools, sessions):
     first, second = approved(tools), approved(tools)  # 60,000 each from 100,000
-    tools.execute_deposit(first, "checker")
+    tools.execute_deposit(first, "OFF-01")
 
-    with pytest.raises(ToolError, match="insufficient balance"):
-        tools.execute_deposit(second, "checker")
+    with pytest.raises(InsufficientBalanceError, match="insufficient balance"):
+        tools.execute_deposit(second, "OFF-01")
 
-    assert state(sessions, second) == (OrderStatus.APPROVED, Decimal("40000.00"), 51)
+    # No money moved, no account opened, and the order does not wait for funds forever.
+    assert state(sessions, second) == (OrderStatus.REJECTED, Decimal("40000.00"), 51)
+    order = tools.get_order(second)
+    assert (order["approved_by"], order["rejected_by"]) == (None, "OFF-01")
+    with pytest.raises(ToolError, match="REJECTED, not APPROVED"):
+        tools.execute_deposit(second, "OFF-01")
+
+
+def test_decide_approve_executes_and_is_safe_to_repeat(tools, sessions):
+    order_id = prepare(tools, "10000.00")
+
+    first = tools.decide_order(order_id, "OFF-01", "approve")
+    again = tools.decide_order(order_id, "OFF-01", "approve")
+
+    assert (first["outcome"], first["status"]) == ("executed", "EXECUTED")
+    assert again == first
+    assert state(sessions, order_id) == (OrderStatus.EXECUTED, Decimal("90000.00"), 51)
+
+
+def test_decide_after_approval_succeeded_but_execution_failed_executes_once(
+    tools, sessions, monkeypatch
+):
+    order_id = prepare(tools, "10000.00")
+    real_execute = tools.execute_deposit
+    monkeypatch.setattr(
+        tools, "execute_deposit", lambda *a: (_ for _ in ()).throw(RuntimeError("crash"))
+    )
+
+    with pytest.raises(RuntimeError):
+        tools.decide_order(order_id, "OFF-01", "approve")
+    assert state(sessions, order_id) == (OrderStatus.APPROVED, Decimal("100000.00"), 50)
+
+    monkeypatch.setattr(tools, "execute_deposit", real_execute)
+    result = tools.decide_order(order_id, "OFF-01", "approve")  # approve is not repeated
+    tools.decide_order(order_id, "OFF-01", "approve")  # nor is the execution
+
+    assert result["outcome"] == "executed"
+    assert state(sessions, order_id) == (OrderStatus.EXECUTED, Decimal("90000.00"), 51)
+
+
+def test_another_officer_cannot_finish_an_order_that_someone_else_approved(tools, sessions):
+    order_id = approved(tools)
+
+    with pytest.raises(ToolError, match="cannot be approved"):
+        tools.decide_order(order_id, "OFF-02", "approve")
+
+    assert state(sessions, order_id)[0] is OrderStatus.APPROVED
+
+
+def test_decide_reports_insufficient_funds_as_an_outcome(tools, sessions):
+    order_id = prepare(tools, "60000.00")
+    with sessions.begin() as session:  # the customer spends the money before approval
+        session.get(Account, "A-0001").balance = Decimal("1000.00")
+
+    result = tools.decide_order(order_id, "OFF-02", "approve")
+
+    assert (result["outcome"], result["status"]) == ("rejected_no_funds", "REJECTED")
+    assert state(sessions, order_id) == (OrderStatus.REJECTED, Decimal("1000.00"), 50)
+
+
+def test_decide_reject_and_refusals(tools, sessions):
+    order_id = prepare(tools)
+
+    with pytest.raises(ToolError, match="not a bank officer"):
+        tools.decide_order(order_id, "maker", "reject")
+    with pytest.raises(ToolError, match="decision must be"):
+        tools.decide_order(order_id, "OFF-01", "maybe")
+    assert state(sessions, order_id)[0] is OrderStatus.PENDING
+
+    result = tools.decide_order(order_id, "OFF-01", "reject")
+
+    assert (result["outcome"], result["status"]) == ("rejected", "REJECTED")
+    assert tools.decide_order(order_id, "OFF-01", "reject") == result
+    with pytest.raises(ToolError, match="cannot be approved"):
+        tools.decide_order(order_id, "OFF-01", "approve")
 
 
 def test_two_sessions_executing_the_same_order_succeed_exactly_once(make_tools, sessions):
@@ -161,7 +297,7 @@ def test_two_sessions_executing_the_same_order_succeed_exactly_once(make_tools, 
 
     def execute(tools):
         try:
-            return tools.execute_deposit(order_id, "checker")["status"]
+            return tools.execute_deposit(order_id, "OFF-01")["status"]
         except ToolError as error:
             return str(error)
 

@@ -64,6 +64,8 @@ You prepare new time deposit orders.
 - Call prepare_deposit only when the user has asked to open a deposit and has given or agreed
   to both the amount and the term. Never choose either yourself.
 - Call it once per request: check the conversation so that you do not prepare it twice.
+  A customer can have only one order waiting for approval; if the tool says there already is
+  one, tell the customer and do not try again.
 - A prepared order is PENDING: nothing is opened and no money moves until a bank officer
   approves it. Say so, and never say that the deposit is open.
 - You cannot approve, reject or execute orders, whoever asks.
@@ -74,3 +76,41 @@ You prepare new time deposit orders.
 def system_prompt(agent: str, today: date, customer_id: str) -> str:
     shared = _SHARED_PROMPT.format(today=today.isoformat(), customer_id=customer_id)
     return f"{shared}\n{_AGENT_PROMPTS[agent]}"
+
+
+# Fixed texts for the outcome of an officer's decision. They are filled from the order record,
+# not written by a model, so every figure in them is exactly what the database holds.
+DECISION_TEXTS = {
+    "executed": (
+        "Talebiniz onaylandı: {amount} TL tutarındaki {term_days} günlük vadeli mevduat "
+        "açıldı (hesap {account_id}, vade tarihi {maturity_date}, yıllık faiz %{rate}).\n"
+        "Your order was approved: the {term_days}-day time deposit of {amount} TRY is open "
+        "(account {account_id}, matures {maturity_date}, annual rate {rate}%)."
+    ),
+    "rejected": (
+        "Talebiniz bir yetkili tarafından reddedildi; hesabınızdan para çıkmadı.\n"
+        "Your order was rejected by an officer; no money moved."
+    ),
+    "rejected_no_funds": (
+        "Talebiniz onaylandı ancak vade hesabı açılamadı: vadesiz hesap bakiyesi artık "
+        "yetersiz. Talep iptal edildi, para çıkmadı.\n"
+        "Your order was approved but could not be executed: the balance is no longer "
+        "enough. The order was cancelled and no money moved."
+    ),
+    "failed": (
+        "Karar uygulanamadı: {reason}. Talep durumu: {status}.\n"
+        "The decision could not be applied: {reason}. Order status: {status}."
+    ),
+}
+
+
+def decision_message(result: dict) -> str:
+    """The reply posted to the thread when an officer has decided."""
+    template = DECISION_TEXTS[result["outcome"]]
+    return template.format(
+        amount=result["amount"],
+        term_days=result["term_days"],
+        rate=result["annual_rate_percent"],
+        account_id=result.get("account_id"),
+        maturity_date=result.get("maturity_date") or "-",
+    )

@@ -30,8 +30,13 @@ def add_specialist(
     tools: list[BaseTool],
     system_prompt: Callable[[date, Session], str],
     today: Callable[[], date],
+    after_answer: Callable[[dict], str] | None = None,
 ) -> None:
-    """Add the nodes `name` and `name_tools`, and the loop between them."""
+    """Add the nodes `name` and `name_tools`, and the loop between them.
+
+    When the agent answers in text, the run ends, or goes to the node that `after_answer`
+    names for the state.
+    """
     tool_node = f"{name}_tools"
 
     def call_model(state, runtime) -> dict:
@@ -42,5 +47,11 @@ def add_specialist(
 
     graph.add_node(name, call_model)
     graph.add_node(tool_node, ToolNode(tools, handle_tool_errors=_explain_to_model))
-    graph.add_conditional_edges(name, tools_condition, {"tools": tool_node, END: END})
+
+    def next_node(state) -> str:
+        if tools_condition(state) == "tools":
+            return tool_node
+        return after_answer(state) if after_answer else END
+
+    graph.add_conditional_edges(name, next_node)
     graph.add_edge(tool_node, name)

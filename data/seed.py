@@ -18,6 +18,7 @@ from deposit_assistant.db import (
     Base,
     Customer,
     DepositRate,
+    Officer,
     create_db_engine,
     create_session_factory,
 )
@@ -62,6 +63,13 @@ CUSTOMER_NAMES = (
     "Cem Orhunlu",
 )
 FIRST_CUSTOMER_NUMBER = 1001
+
+# Synthetic bank officers: the only users who may approve or reject deposit orders.
+OFFICERS = (
+    ("OFF-01", "Hakan Demirtaş"),
+    ("OFF-02", "Gül Tanrıverdi"),
+    ("OFF-03", "Serkan Aydoğmuş"),
+)
 
 TIME_DEPOSIT_COUNT = 30
 # Days left until maturity for the first time deposits, as (customer index, days). The 0
@@ -158,6 +166,7 @@ def seed(engine: Engine, as_of: date) -> None:
         session.flush()  # no ORM relationships, so insert parents first
         session.add_all(accounts)
         session.add_all(build_rates())
+        session.add_all(Officer(id=id_, full_name=name) for id_, name in OFFICERS)
 
 
 def main() -> None:

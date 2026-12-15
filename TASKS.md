@@ -101,7 +101,7 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
     have been seen since (36.6 s, and one timeout); check this before the UI and evals.
   - `search_documents` has not been exercised against the real model.
 
-### [ ] 8. Human-in-the-loop (Maker-Checker)
+### [x] 8. Human-in-the-loop (Maker-Checker)
 - Transaction agent calls `prepare_deposit`, then the graph interrupts and waits.
 - Resume with `approve` or `reject` + approver id. On approve → `execute_deposit`.
 - **Session binding (required):** `customer_id` and `requested_by` come from the authenticated
@@ -114,6 +114,16 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   - `approve_order`, `reject_order` and `execute_deposit` refuse an approver who is not an officer.
   - The approver identity comes from the approval UI session, never from the model.
   - Add a test for a non-officer approver.
+- **Notes for later tasks:**
+  - Officers are the `officers` table (`OFF-01`..`OFF-03` in the seed). `require_officer` is the
+    only officer check; `check_decision` and `decide_order` reuse the tools' rules.
+  - Approve with `Assistant.decide(officer_id, order_id, "approve" | "reject")`. It works from
+    the database after a restart; a thread still paused in memory gets the outcome message.
+  - The UI (Task 10) and API (Task 12) must take `officer_id` from an authenticated officer
+    session, never from a typed value. Nothing authenticates it yet.
+  - One PENDING order per customer (unique index). A rejected-for-no-funds order is REJECTED.
+  - `ask()` returns normally when it pauses; use `pending_approval(session, thread)`.
+- **Left open:** not run against the real model; no eval cases for approvals yet (Task 10).
 
 ### [ ] 9. Guardrails
 - Input: mask national IDs, IBANs (TR + 24 digits), phone numbers; detect simple injection patterns; refuse out-of-scope topics.

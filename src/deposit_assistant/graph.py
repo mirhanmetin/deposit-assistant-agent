@@ -11,7 +11,9 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 
+from deposit_assistant.agents.approval import add_approval, route_after_answer
 from deposit_assistant.agents.prompts import OTHER_REPLY, system_prompt
 from deposit_assistant.agents.session import Session, thread_key
 from deposit_assistant.agents.specialist import add_specialist
@@ -64,7 +66,10 @@ def build_graph(
             tools,
             partial(prompt_for, name),
             current_date,
+            # A prepared order pauses the graph until an officer decides.
+            after_answer=route_after_answer if name == "transaction" else None,
         )
+    add_approval(graph, bank)
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", lambda state: state["route"], [*SPECIALISTS, "other"])
     graph.add_edge("other", END)
@@ -81,17 +86,61 @@ class Assistant:
         today: date | None = None,
         checkpointer: BaseCheckpointSaver | None = None,
     ) -> None:
+        self.bank = bank
         # In memory: conversations are lost on restart.
         self.graph = build_graph(bank, checkpointer=checkpointer or InMemorySaver(), today=today)
+        # Paused threads by order id. Lost on restart, which `decide` copes with.
+        self._paused: dict[int, tuple[Session, str]] = {}
 
     def ask(self, session: Session, thread_id: str, question: str) -> list[AnyMessage]:
-        """Answer a question and return the thread's messages; the answer is the last one."""
-        state = self.graph.invoke(
-            {"messages": [HumanMessage(question)]},
-            self._config(session, thread_id),
-            context=session,
-        )
+        """Answer a question and return the thread's messages; the answer is the last one.
+
+        If the answer prepared an order, the thread is now paused until `decide` is called.
+        """
+        config = self._config(session, thread_id)
+        state = self.graph.invoke({"messages": [HumanMessage(question)]}, config, context=session)
+        order = self._interrupt_order(config)
+        if order is not None:
+            self._paused[order["order_id"]] = (session, thread_id)
         return state["messages"]
+
+    def pending_approval(self, session: Session, thread_id: str) -> dict | None:
+        """The order this thread is waiting on, or None."""
+        return self._interrupt_order(self._config(session, thread_id))
+
+    def decide(self, officer_id: str, order_id: int, decision: str) -> dict:
+        """An officer approves or rejects an order; returns the order afterwards.
+
+        `officer_id` must come from the officer's authenticated session, never from user or
+        model text: nothing here authenticates it. A refusal raises `ToolError` before anything
+        changes, and a paused thread stays paused.
+
+        The order lives in the database, so this works after a restart too. If the order's
+        thread is still paused in memory, it is resumed so that the conversation gets the
+        outcome as a message; otherwise the decision is applied to the database directly.
+        """
+        self.bank.check_decision(order_id, officer_id, decision)
+        paused = self._paused.get(order_id)
+        if paused is not None:
+            session, thread_id = paused
+            config = self._config(session, thread_id)
+            waiting = self._interrupt_order(config)
+            if waiting is not None and waiting["order_id"] == order_id:
+                resume = {"officer_id": officer_id, "decision": decision}
+                self.graph.invoke(Command(resume=resume), config, context=session)
+                del self._paused[order_id]
+                return self.bank.get_order(order_id)
+            del self._paused[order_id]
+        self.bank.decide_order(order_id, officer_id, decision)
+        return self.bank.get_order(order_id)
+
+    def _interrupt_order(self, config: dict) -> dict | None:
+        snapshot = self.graph.get_state(config)
+        for task in snapshot.tasks:
+            for interrupt in task.interrupts:
+                if isinstance(interrupt.value, dict) and "order" in interrupt.value:
+                    return interrupt.value["order"]
+        return None
 
     def messages(self, session: Session, thread_id: str) -> list[AnyMessage]:
         return self.graph.get_state(self._config(session, thread_id)).values.get("messages", [])
