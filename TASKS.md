@@ -151,6 +151,9 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 - **Done when:** evals run end to end; README shows the latest numbers and a screenshot or GIF.
 - **Note:** the eval cases must include product questions that require `search_documents` (for
   example early withdrawal rules): the Task 7 live run never exercised document search.
+- **Note (approval flow, real model):** the eval cases must also cover the approval flow with the
+  real model, because Task 8 was tested only with a mocked LLM. Cases: prepare, approve, reject,
+  self-approval attempt, non-officer attempt.
 
 ---
 
