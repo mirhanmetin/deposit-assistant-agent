@@ -234,12 +234,20 @@ Found while testing the UI by hand (2026-12-15). Recorded only; no code changed 
   model, Gemini quota exhausted until the next day). Mocked model only: no real model call, no
   evals run. A decision and a chat turn on one customer's thread are not serialised with each other.
 
-### [ ] 13. Docker
-- Dockerfile + docker-compose; one command runs API + UI.
-- **Note (from Task 12):** inside a container the API must bind to `0.0.0.0` (set `API_HOST`),
-  otherwise it is unreachable. Publish the port only to `127.0.0.1` on the host
-  (`127.0.0.1:8000:8000`), never `8000:8000`. The demo login is not real authentication, so the
-  port must not be exposed to a network. The same applies to the Gradio UI.
+### [x] 13. Docker
+- Dockerfile + docker-compose; one command runs API + UI. Done on branch `task/13-docker`:
+  one image, services `api` and `ui`, one volume, ports on `127.0.0.1` only, non-root user,
+  embedding model baked in, `/health` check, first-start seeding in `deposit_assistant.bootstrap`.
+- Built and run with dummy keys only; checked `/health`, customer and officer login, the file
+  listing, non-root, offline start and "restart does not re-seed". No `/chat` call, no evals.
+- **Open:** the image is about 4 GB because `uv.lock` installs the CUDA `nvidia/` and `triton`
+  packages even on aarch64. A CPU-only torch index would fix it (changes `pyproject.toml` and
+  `uv.lock`); owner decided to leave it for now.
+- **Open (same root as 10b):** the API and the UI are separate processes with separate in-memory
+  conversation state. Deciding in the UI an order created through the API applies the decision from
+  the database but sends no outcome message to the API session.
+- **Open:** the first `docker compose up --build` takes long (about 20 minutes here: dependencies
+  and the model are downloaded). Later builds use the layer cache.
 - Task 10b (order state sync) is deliberately done after this task: its regression evals need the model.
 
 ### [ ] 14. Voice (optional) — DEFERRED, not part of the first release

@@ -15,7 +15,6 @@ It is a thin layer: login and the PIN check are the demo UI's (`DemoApp`), conve
 approval are `Assistant`. A shared auth module could replace borrowing the UI's login class.
 """
 
-import ipaddress
 import logging
 import time
 from dataclasses import dataclass
@@ -34,7 +33,7 @@ from deposit_assistant.api_security import (
     TokenStore,
     fingerprint,
 )
-from deposit_assistant.config import Settings, get_settings
+from deposit_assistant.config import Settings, get_settings, is_loopback
 from deposit_assistant.db import create_db_engine, create_session_factory
 from deposit_assistant.graph import Assistant
 from deposit_assistant.llm import is_transient_error
@@ -88,13 +87,7 @@ class Authenticated:
     key: str  # fingerprint of the token: the rate-limit key
 
 
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+_is_loopback = is_loopback  # kept under its old name; the function lives in config.py
 
 
 def create_app(

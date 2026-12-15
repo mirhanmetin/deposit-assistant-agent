@@ -1,5 +1,6 @@
 """Application configuration, read from environment variables and `.env`."""
 
+import ipaddress
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -27,6 +28,10 @@ class Settings(BaseSettings):
     # it has to bind to 0.0.0.0, published only to 127.0.0.1 on the host.
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    # The Gradio demo UI. Same rule as the API: loopback by default, 0.0.0.0 only in a container.
+    # A public share link is never created, whatever these are set to.
+    ui_host: str = "127.0.0.1"
+    ui_port: int = Field(default=7860, ge=1, le=65535)
     customer_token_ttl_seconds: float = Field(default=8 * 3600, gt=0)
     officer_token_ttl_seconds: float = Field(default=3600, gt=0)
     # Every /chat call spends model quota: at most this many per token per minute.
@@ -34,6 +39,16 @@ class Settings(BaseSettings):
     db_path: Path = Path("data/demo_bank.db")
     # Fictional Demo Bank rate. Decimal, never float: it is used in money calculations.
     withholding_rate: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)
+
+
+def is_loopback(host: str) -> bool:
+    """True if `host` only accepts connections from this machine."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 @lru_cache

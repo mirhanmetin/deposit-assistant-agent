@@ -4,20 +4,19 @@
 Usage: uv run python -m deposit_assistant.ui   (then open http://127.0.0.1:7860)
 
 **Demo login, not real authentication.** See `ui_handlers.py` and docs/NOTES.md (Task 10).
-The app listens on 127.0.0.1 only and never opens a public share link.
+The app listens on 127.0.0.1 unless UI_HOST says otherwise (a container opens it to all
+interfaces, and then it logs a warning) and never opens a public share link.
 """
 
 import logging
 
 import gradio as gr
 
-from deposit_assistant.config import get_settings
+from deposit_assistant.config import Settings, get_settings, is_loopback
 from deposit_assistant.db import create_db_engine, create_session_factory
 from deposit_assistant.graph import Assistant
 from deposit_assistant.tools import BankTools
 from deposit_assistant.ui_handlers import ORDER_COLUMNS, DemoApp
-
-HOST = "127.0.0.1"  # this machine only, never all network interfaces
 
 INTRO = """\
 # Demo Bank deposit assistant
@@ -136,9 +135,15 @@ def build_app(app: DemoApp) -> gr.Blocks:
     return page
 
 
-def launch(page: gr.Blocks) -> None:
-    """Serve the page on this machine only, with no public share link."""
-    page.launch(server_name=HOST, share=False)
+def launch(page: gr.Blocks, settings: Settings | None = None) -> None:
+    """Serve the page on `UI_HOST:UI_PORT`. `share` is always False: no public link, ever."""
+    settings = settings or get_settings()
+    if not is_loopback(settings.ui_host):
+        logging.getLogger("deposit_assistant").warning(
+            "UI_HOST=%s is not a loopback address: this demo login is open to the network",
+            settings.ui_host,
+        )
+    page.launch(server_name=settings.ui_host, server_port=settings.ui_port, share=False)
 
 
 def main() -> None:
@@ -151,7 +156,7 @@ def main() -> None:
     app = DemoApp(Assistant(bank), bank, sessions, pin)
     if pin is None:
         print("OFFICER_PIN is not set: officer login (and so the approvals) is disabled.")
-    launch(build_app(app))
+    launch(build_app(app), settings)
 
 
 if __name__ == "__main__":

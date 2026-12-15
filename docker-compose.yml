@@ -1,0 +1,55 @@
+# One image, two services, one volume. Start: docker compose up --build
+#
+# Secrets: this file lists the variables the containers may receive. Compose reads them from
+# your shell or from the .env file on the HOST; .env is never copied into the image and is not
+# passed wholesale (no env_file). A variable that is not set is not passed, so the app's own
+# defaults apply. EMBEDDING_MODEL is deliberately not listed: the model is baked into the image.
+#
+# Ports: published on 127.0.0.1 only. The demo login is not real authentication.
+
+x-app: &app
+  build: .
+  image: deposit-assistant:local
+  restart: unless-stopped
+  volumes:
+    - deposit-data:/data
+  environment:
+    - GOOGLE_API_KEY
+    - OFFICER_PIN
+    - ROUTER_MODEL
+    - AGENT_MODEL
+    - WITHHOLDING_RATE
+    - API_CHAT_PER_MINUTE
+
+services:
+  api:
+    <<: *app
+    # The only service that creates data: it seeds the SQLite file and ingests the documents on
+    # first start, then does nothing on later starts.
+    command: ["sh", "-c", "python -m deposit_assistant.bootstrap && exec python -m deposit_assistant.api"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s  # the first start seeds and embeds the documents
+
+  ui:
+    <<: *app
+    command: ["python", "-m", "deposit_assistant.ui"]
+    depends_on:
+      api:
+        condition: service_healthy  # the data exists before the UI opens the database
+    ports:
+      - "127.0.0.1:7860:7860"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:7860/', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  deposit-data:

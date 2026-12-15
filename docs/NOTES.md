@@ -1179,3 +1179,70 @@ cannot call it.
 - Tests use the mocked model only. No agent behaviour changed, so no eval cases were added and
   `evals/run_evals.py` was not run (the Gemini quota is exhausted until the next day).
 - Task 12 was done before Task 10b at the owner's request (10b's regression evals need the model).
+
+## Task 13 — Docker
+
+**What was built.** A `Dockerfile` (one image), a `docker-compose.yml` with two services (`api`
+on port 8000 and `ui` on 7860) sharing one named volume `deposit-data`, a `.dockerignore`, a small
+Python module `deposit_assistant.bootstrap`, and two settings `UI_HOST` / `UI_PORT`.
+
+**Image.** Two stages. The *build* stage installs the locked dependencies with `uv sync --frozen
+--no-dev --no-editable` (dependencies first, so that layer is cached until `uv.lock` changes) and
+downloads the embedding model. The *run* stage copies only the finished virtualenv, the model
+cache, `data/seed.py` and `data/docs/`. It runs as user `app` (uid 10001). The model cache
+(`/opt/hf`) and `/data` belong to that user. Alternatives: one stage (bigger, keeps build tools),
+or running as root (simpler, but a bug in the app would then own the container).
+
+**Embedding model: baked in, not cached in a volume.** The weights are about 450 MB. In the image
+they make every pull bigger, but no start needs the internet, the model cannot change under us,
+and `HF_HUB_OFFLINE=1` is set, so a missing file is an error rather than a silent download. A
+volume cache would keep the image smaller but the first start would need the network and could fail
+there. The model name is read from the app's own config at build time, never written in the
+Dockerfile. Consequence: `EMBEDDING_MODEL` is not passed by Compose; changing the model means
+changing the config and rebuilding (the Chroma store must be re-ingested then anyway).
+
+**Secrets.** `.dockerignore` excludes `.env` and `.env.*`, `.git`, `evals/` (so the scratch files
+in `evals/.work` and the partial eval results never enter the build), local `*.db` files and
+`data/chroma`. Keys arrive only as runtime environment variables. Compose lists the allowed names
+(`GOOGLE_API_KEY`, `OFFICER_PIN`, `ROUTER_MODEL`, `AGENT_MODEL`, `WITHHOLDING_RATE`,
+`API_CHAT_PER_MINUTE`); each is passed only if set on the host, and `env_file` is not used, so
+nothing else from `.env` reaches a container. Compose itself reads `.env` on the host to fill them.
+A test checks the `.dockerignore` entries; I also searched the saved image for the real key (0
+matches) and listed the files in it.
+
+**Data on first start only.** `data/seed.py` drops every table, so running it on each start would
+erase orders. `bootstrap.py` therefore seeds only when the SQLite file does not exist, and ingests
+only when the Chroma collection is missing. Both are built under a `.tmp` name and renamed at the
+end, so a crash leaves nothing that looks finished, and a file lock makes a second process wait.
+Only the `api` service runs it; `ui` has `depends_on: api: service_healthy`. SQLite sits on a named
+volume, not a macOS bind mount, because file locking is unreliable across that boundary.
+
+**Network.** Inside the container the API and the UI bind `0.0.0.0` (`API_HOST`, `UI_HOST`), and
+log a warning for it. Compose publishes both as `127.0.0.1:PORT:PORT`, so only this machine can
+reach them. `launch(..., share=False)` is unchanged: a public Gradio link is never created, and a
+test reads the source to make sure.
+
+**Health checks.** The API check calls `/health`; the UI check requests `/`. The slim image has no
+curl, so both use a one-line Python call.
+
+**How it was checked (no model call).** Built and started with dummy values on the command line
+(`GOOGLE_API_KEY=dummy OFFICER_PIN=test-pin`) and an empty env file, so the real `.env` was never
+read. Results: both services healthy; `/health` 200; customer login 200 (unknown id 401); officer
+login with a wrong PIN 401 and with the PIN 200; the host listens on 127.0.0.1 only; both
+processes run as uid 10001; `data/seed.py` and the six `data/docs/*.md` files are in the image; no
+`.env`, `.git` or `evals` files; `/opt/hf` is owned by `app`; with `HF_HUB_OFFLINE=1` the model loads
+from the cache (the log says the Hub is unreachable and the cached copy is used); a pending order
+created through the tool function survived `docker compose restart api` and the database hash did
+not change. `/chat` was not called and no evals were run, because no agent behaviour changed.
+
+**Known limits / left open**
+- **Image size, about 4 GB.** `uv.lock` pulls the CUDA `nvidia/` packages (about 3.4 GB) and
+  `triton` for `torch`, even on aarch64 where they are not used. I first assumed only x86 would be
+  affected; the build showed otherwise. A CPU-only torch index would remove most of it, but changes
+  `pyproject.toml` and `uv.lock`, so it waits for the owner's decision. Not tried on x86_64.
+- **Two processes, two memories.** The API and the UI are separate processes, each with its own
+  in-memory conversation state. If an order is created through the API and decided in the UI, the
+  decision is applied from the database, but no outcome message is sent to the API customer's
+  session. Same root as Task 10b.
+- The first build is slow (dependencies and model download); later builds use the layer cache.
+- The demo login is not real authentication, so the ports must stay on `127.0.0.1`.

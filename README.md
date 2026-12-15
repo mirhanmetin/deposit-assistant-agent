@@ -14,16 +14,13 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 - Eval harness, 44 original cases plus separate regression cases, one full run recorded (see "Latest results").
 - Gradio demo UI (chat and approvals) with a demo login. It is not real authentication.
 - FastAPI service (`/chat`, `/approvals`) with the same kind of demo login (see "HTTP API").
+- MCP server (stdio) exposing the bank tools to MCP clients such as Claude Desktop. One fixed
+  session per process, not authentication (see "MCP server").
+- Docker image and Compose file for the API and the UI (see "Docker").
 
 **Known open problems**
 - Order state sync: after a customer sends another message while an order is pending, the chat can show a stale answer, and there is no "was my order approved?" tool. Planned as Task 10b, not fixed.
 - The full 44-case second run and a held-out case set are not done yet, so the numbers below come from a single run.
-
-- MCP server (stdio) exposing the bank tools to MCP clients such as Claude Desktop. One fixed
-  session per process, not authentication (see "MCP server").
-
-**Not built yet** (listed in `TASKS.md`, no promise of a date)
-- Docker packaging.
 
 **Deferred, not part of the first release**
 - Voice input and output.
@@ -112,7 +109,7 @@ uv run python -m deposit_assistant.ui      # http://127.0.0.1:7860
 ```
 
 **The login is a demo, not real authentication.** A customer is picked from a list; officers pick
-their id and type one shared PIN. The app listens on 127.0.0.1 only and never creates a public link.
+their id and type one shared PIN. The app listens on 127.0.0.1 only (unless `UI_HOST` says otherwise, as in Docker) and never creates a public link.
 
 _Screenshot: to be added (`docs/images/ui.png`)._
 
@@ -123,6 +120,44 @@ Walkthrough (two browser tabs, so you are two people):
 2. **Tab 2, officer.** Log in as `OFF-01` with the PIN. The Approvals tab lists the pending order.
    Pick it and press Approve (or Reject). An officer cannot decide an order they requested.
 3. **Tab 1.** Press Refresh: the banner is gone and the chat shows that the deposit was opened.
+
+## Docker
+
+One image, two Compose services (`api` on 8000, `ui` on 7860) and one volume `deposit-data`
+holding the SQLite database and the Chroma store. Built and run on Docker 29 / Compose 5 (Apple
+Silicon, linux/aarch64); checked with `/health` and the demo logins only, no model call.
+
+```bash
+export GOOGLE_API_KEY=...        # or put it in .env: compose reads .env on the HOST only
+export OFFICER_PIN=...           # empty = officers cannot log in
+docker compose up --build        # API http://127.0.0.1:8000/health, UI http://127.0.0.1:7860
+docker compose down              # keeps the data volume
+docker compose down -v           # also deletes the volume: the next start seeds fresh data
+```
+
+- **Secrets.** `.env` is read by Compose on your machine, to fill the variable names listed in
+  `docker-compose.yml`; it is never copied into the image (`.dockerignore`) and `env_file` is not
+  used, so only the listed variables (`GOOGLE_API_KEY`, `OFFICER_PIN`, `ROUTER_MODEL`,
+  `AGENT_MODEL`, `WITHHOLDING_RATE`, `API_CHAT_PER_MINUTE`) reach the containers.
+- **Network.** Inside the container the API and UI bind `0.0.0.0` (`API_HOST`, `UI_HOST`; both log
+  a warning), and Compose publishes them on `127.0.0.1` only. The demo login is not real
+  authentication: never publish these ports on other interfaces.
+- **First start.** The `api` service seeds the database and ingests the documents into the volume,
+  only if they do not exist; later starts and restarts leave them alone. The UI waits until the
+  API is healthy.
+- **Embedding model.** Baked into the image (about 450 MB, the image is larger for it) and run
+  with `HF_HUB_OFFLINE=1`: no start downloads anything. Changing `EMBEDDING_MODEL` needs a
+  rebuild, which is why Compose does not pass that variable.
+- **Non-root.** The processes run as user `app` (uid 10001).
+- **Image size.** About 4 GB (`docker images`): the locked `torch` brings
+  the CUDA packages (`nvidia/` about 3.4 GB, `triton` about 0.9 GB) even on this Apple Silicon
+  (aarch64) build, where they are never used. The app runs on CPU. A CPU-only torch index would cut
+  the image by roughly 4 GB; it is not done because it changes `pyproject.toml` and `uv.lock`
+  (decided: leave the dependencies alone for now). Not tried on x86_64.
+- **Known limit: separate processes.** The API and the UI are different processes with their own
+  in-memory conversation state. If an order is created through the API and an officer decides it in
+  the UI, the decision is applied from the database, but no outcome message reaches the API
+  customer's conversation. Same root as Task 10b.
 
 ## HTTP API
 
@@ -207,7 +242,7 @@ with Claude Desktop itself; the automated test starts the server as a subprocess
 
 ## Tech stack
 
-Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. MCP Python SDK, FastAPI + uvicorn. (Docker is planned, not built yet.)
+Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. MCP Python SDK, FastAPI + uvicorn, Docker + Compose.
 
 ## Models and cost
 
@@ -250,8 +285,8 @@ deposit-assistant/
 │   └── run_evals.py
 ├── tests/
 ├── docs/NOTES.md        # design decisions, in plain language
-├── Dockerfile           # not built yet (Task 13)
-└── docker-compose.yml   # not built yet (Task 13)
+├── Dockerfile           # one image for the API and the UI
+└── docker-compose.yml   # api + ui services, one data volume
 ```
 
 ## Quick start

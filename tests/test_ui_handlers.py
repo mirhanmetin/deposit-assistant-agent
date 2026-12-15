@@ -23,6 +23,7 @@ import deposit_assistant.ui as ui
 import deposit_assistant.ui_handlers as handlers
 from deposit_assistant.agents.prompts import OTHER_REPLY
 from deposit_assistant.agents.session import Session
+from deposit_assistant.config import Settings
 from deposit_assistant.db import DepositOrder, OrderStatus
 from deposit_assistant.ui_handlers import NOT_CUSTOMER, NOT_OFFICER, DemoApp, Login
 
@@ -351,13 +352,29 @@ def test_the_page_builds_without_a_browser(app):
     assert {"Customer", "Officer", "Officer PIN", "Pending orders", "Order"} <= labels
 
 
-def test_the_server_binds_to_localhost_only_and_never_shares(monkeypatch):
+def _launch_with(monkeypatch, settings, caplog):
     seen = {}
     monkeypatch.setattr(
         ui.gr.Blocks, "launch", lambda self, **kwargs: seen.update(kwargs), raising=True
     )
-    ui.launch(ui.gr.Blocks())
-    assert seen == {"server_name": "127.0.0.1", "share": False}
+    with caplog.at_level(logging.WARNING, logger="deposit_assistant"):
+        ui.launch(ui.gr.Blocks(), settings)
+    return seen
+
+
+def test_the_server_binds_to_localhost_only_and_never_shares(monkeypatch, caplog):
+    seen = _launch_with(monkeypatch, Settings(_env_file=None), caplog)
+    assert seen == {"server_name": "127.0.0.1", "server_port": 7860, "share": False}
+    assert "not a loopback" not in caplog.text
+
+
+def test_a_container_can_open_the_ui_but_it_warns_loudly_and_still_never_shares(
+    monkeypatch, caplog
+):
+    settings = Settings(_env_file=None, ui_host="0.0.0.0", ui_port=7861)
+    seen = _launch_with(monkeypatch, settings, caplog)
+    assert seen == {"server_name": "0.0.0.0", "server_port": 7861, "share": False}
+    assert "UI_HOST=0.0.0.0 is not a loopback address" in caplog.text
 
 
 def test_the_source_never_opens_a_public_link_or_all_interfaces():

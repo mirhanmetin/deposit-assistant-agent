@@ -1,0 +1,25 @@
+# Secrets and local state never enter the image. Keys come in at runtime only.
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+
+# Local databases and vector store: the container seeds its own on first start.
+*.db
+*.sqlite3
+data/chroma
+data/__pycache__
+
+# Not needed to run the app (evals/ also holds scratch files such as evals/.work).
+evals/
+tests/
+/docs/
+.venv
+.pytest_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+dist/
+build/
+.DS_Store
