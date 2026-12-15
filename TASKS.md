@@ -154,7 +154,13 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 
 ## Day 3 — Proof and demo
 
-### [ ] 10. Evals + UI
+### [x] 10. Evals + UI
+- **Left open (Task 10 is ticked, these are not finished):**
+  - The full 44-case second run (`run-2`) on the current code, compared against run 1. Run 1 (43/44) is the only full run so far.
+  - The held-out set: a separate case file written before looking at failures. Only "regression" cases (written after seeing failures) exist, so there is no unbiased check yet.
+  - Task 10b (order state sync), below.
+  - The screenshot `docs/images/ui.png`, which the owner adds.
+  - `reg-oos-03` is a recorded router limit, not fixed.
 - `evals/cases.jsonl`: 40+ cases (rate, calculation, account, transaction, refusal, injection), each with expected route and expected values.
 - `evals/run_evals.py`: prints routing accuracy, numeric exactness, refusal correctness, citation rate. Save results to `evals/results.md`.
 - Free-tier friendly: `--limit N` to run a subset, a configurable delay between cases, resume from the last finished case if a run stops on quota.
@@ -215,10 +221,12 @@ Found while testing the UI by hand (2026-12-15). Recorded only; no code changed 
 ### [ ] 13. Docker
 - Dockerfile + docker-compose; one command runs API + UI.
 
-### [ ] 14. Voice (optional)
+### [ ] 14. Voice (optional) — DEFERRED, not part of the first release
+- **Reason:** speech input/output is a convenience on top of the chat UI and adds no safety or banking logic.
 - Speech-to-text input and text-to-speech output in the Gradio UI.
 
-### [ ] 15. Analytics agent (guarded text-to-SQL)
+### [ ] 15. Analytics agent (guarded text-to-SQL) — DEFERRED, not part of the first release
+- **Reason:** it is the one agent that writes SQL, so it needs its own validator, tests and 10+ evals; too large for the two-day window.
 For bank staff, not customers: aggregate questions such as "What is the total deposit volume maturing this month?" or "Average balance by term?". The agent writes SQL itself, but only through one guarded tool, `run_analytics_query(sql)`:
 - **Read-only connection:** SQLite opened in read-only mode (`mode=ro`); the tool never shares the app's read-write connection.
 - **Validation before execution:** parse the SQL (e.g. with `sqlglot`); allow a single `SELECT` statement only; reject `INSERT/UPDATE/DELETE/DROP/ATTACH/PRAGMA`, multiple statements and comments.
