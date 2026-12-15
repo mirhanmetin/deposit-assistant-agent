@@ -214,10 +214,7 @@ def test_a_correct_figure_does_not_excuse_an_invented_one_in_the_graph(
     assert messages[-1].text == SAFE_ANSWER
     assert wrong not in [m.text for m in messages]
     assert len(requests) == 4  # router, tool call, answer, one retry, no more
-    assert (
-        "unverified" in system_texts(requests[3])[1]
-        or "do not come from" in (system_texts(requests[3])[1])
-    )
+    assert "do not come from a tool result" in system_texts(requests[3])[1]
     assert assistant.last_output_check(ALICE, "t") == "fallback"
     assert "outcome=regenerating reason=figures" in caplog.text
     assert "outcome=fallback reason=figures" in caplog.text
