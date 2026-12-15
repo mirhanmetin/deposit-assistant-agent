@@ -18,8 +18,11 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 - Order state sync: after a customer sends another message while an order is pending, the chat can show a stale answer, and there is no "was my order approved?" tool. Planned as Task 10b, not fixed.
 - The full 44-case second run and a held-out case set are not done yet, so the numbers below come from a single run.
 
+- MCP server (stdio) exposing the bank tools to MCP clients such as Claude Desktop. One fixed
+  session per process, not authentication (see "MCP server").
+
 **Not built yet** (listed in `TASKS.md`, no promise of a date)
-- MCP server, FastAPI service (`/chat`, `/approvals`), Docker packaging.
+- FastAPI service (`/chat`, `/approvals`), Docker packaging.
 
 **Deferred, not part of the first release**
 - Voice input and output.
@@ -120,9 +123,48 @@ Walkthrough (two browser tabs, so you are two people):
    Pick it and press Approve (or Reject). An officer cannot decide an order they requested.
 3. **Tab 1.** Press Refresh: the banner is gone and the chat shows that the deposit was opened.
 
+## MCP server
+
+Exposes six tools to an MCP client: `search_documents`, `get_rate`, `calculate_deposit_return`,
+`list_customer_accounts`, `get_maturing_deposits` and `prepare_deposit`. No tool takes a customer id.
+`prepare_deposit` only creates a PENDING order: no money moves until an officer approves it in the
+demo UI. There is no approve, reject or execute tool.
+
+**This is not authentication.** One server process serves one fixed customer, set by
+`MCP_CUSTOMER_ID` (required; it must exist in the database, or the server exits). `MCP_USER_ID` is
+optional and defaults to the customer id. Anyone who can edit the client config can pick another
+customer. It is for local use over stdio with synthetic data.
+
+```bash
+MCP_CUSTOMER_ID=C-1001 uv run python -m deposit_assistant.mcp_server   # speaks MCP on stdin/stdout
+```
+
+Claude Desktop (`claude_desktop_config.json`; replace the placeholder paths with your own, absolute):
+
+```json
+{
+  "mcpServers": {
+    "demo-bank-deposits": {
+      "command": "/ABSOLUTE/PATH/TO/uv",
+      "args": ["run", "--directory", "/ABSOLUTE/PATH/TO/deposit-assistant",
+               "python", "-m", "deposit_assistant.mcp_server"],
+      "env": {
+        "MCP_CUSTOMER_ID": "C-1001",
+        "DB_PATH": "/ABSOLUTE/PATH/TO/deposit-assistant/data/demo_bank.db",
+        "CHROMA_PATH": "/ABSOLUTE/PATH/TO/deposit-assistant/data/chroma"
+      }
+    }
+  }
+}
+```
+
+The server needs no API key and calls no model. Run the seed and ingest steps from "Quick start"
+first. The first `search_documents` call loads the local embedding model and is slow. Not yet tried
+with Claude Desktop itself; the automated test starts the server as a subprocess over stdio.
+
 ## Tech stack
 
-Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. (FastAPI, MCP Python SDK and Docker are planned, not built yet.)
+Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. MCP Python SDK. (FastAPI and Docker are planned, not built yet.)
 
 ## Models and cost
 
@@ -155,7 +197,7 @@ deposit-assistant/
 │   ├── guardrails/      # input and output checks
 │   ├── agents/          # supervisor, product, account, transaction agents
 │   ├── graph.py         # LangGraph wiring, checkpointer, interrupt
-│   ├── mcp_server.py    # not built yet (Task 11)
+│   ├── mcp_server.py    # MCP server over stdio, one fixed session per process
 │   ├── api.py           # not built yet (Task 12)
 │   ├── ui.py            # Gradio page layout (chat + approvals), localhost only
 │   └── ui_handlers.py   # what each button does; no Gradio, unit tested

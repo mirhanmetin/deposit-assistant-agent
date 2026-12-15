@@ -211,7 +211,15 @@ Found while testing the UI by hand (2026-12-15). Recorded only; no code changed 
 
 ## Stretch
 
-### [ ] 11. MCP server
+### [x] 11. MCP server
+- **Notes for later tasks:**
+  - One fixed session per process from `MCP_CUSTOMER_ID` / `MCP_USER_ID`; not authentication. The
+    server refuses to start for a missing or unknown customer. No tool takes an identity.
+  - Six tools; `approve_order`, `reject_order`, `execute_deposit` are not exposed (a test pins the list).
+  - The SDK is mcp 2.x (`MCPServer`, not `FastMCP`). `rag/embeddings.py` now imports
+    sentence-transformers lazily.
+- **Left open:** not tried with Claude Desktop itself (covered by a stdio subprocess test); agents
+  consuming tools through MCP (optional) not done; no eval changes, no agent behaviour changed.
 - `mcp_server.py` exposes the same tools via the MCP Python SDK. Document how to connect it to Claude Desktop.
 - Optionally make the agents consume tools through MCP instead of direct imports.
 

@@ -1035,3 +1035,61 @@ Found by hand in the demo UI on 2026-12-15. Fix planned as Task 10b in TASKS.md.
   answered.
 - **Why it matters:** the database is right, but the conversation can show something different.
   The safe side holds (no order executes without approval); the cost is a confusing customer view.
+
+## Task 11: MCP server
+
+**This is not authentication.** The server serves one fixed session per process, read from the
+environment: `MCP_CUSTOMER_ID` (required) and `MCP_USER_ID` (optional, defaults to the customer
+id). Nothing proves who is using the client. Whoever can start the process or edit the client's
+config chooses whose data it shows. It is meant for local use over stdio, one customer per
+process. A real deployment needs a real identity provider and a session issued by it.
+
+**What was built.** `src/deposit_assistant/mcp_server.py` exposes six tools to any MCP client
+(for example Claude Desktop) over stdio: `search_documents`, `get_rate`,
+`calculate_deposit_return`, `list_customer_accounts`, `get_maturing_deposits` and
+`prepare_deposit`. Run it with `uv run python -m deposit_assistant.mcp_server`.
+
+**What MCP is, in plain words.** MCP (Model Context Protocol) is a standard way for an AI
+application to ask a program "which tools do you have?" and then call them. The client starts our
+server as a child process and exchanges JSON messages over its stdin and stdout. The tools are the
+same Python functions the agents use; no model runs inside the server, so a call costs no quota.
+
+**Why this design**
+- *Identity is bound, not asked for.* Same rule as Task 7: `customer_id` and the requester are
+  filled in from the session at startup, so they are in no tool schema. The client's model cannot
+  read another customer's accounts, because no argument exists for it (a test sends one anyway
+  and checks that no other customer's data comes back). The session is checked at startup: an
+  unset or unknown `MCP_CUSTOMER_ID` makes the process exit with a message.
+- *The approval path is not exposed.* `approve_order`, `reject_order` and `execute_deposit` are
+  not registered, and a test pins the exact tool list. `prepare_deposit` creates a PENDING order;
+  no money moves until an officer decides it in the demo UI. Its description says so, and its
+  annotations say it is not read-only and not destructive.
+- *Annotations are hints.* The five read tools are marked `read_only_hint`. The SDK says clients
+  must not base safety decisions on them, so real safety stays in the tools themselves (read-only
+  database connection, the unique PENDING index, Maker-Checker).
+- *Refusals become readable errors.* A `ToolError` (for example "already has an order waiting for
+  approval") is re-raised as the SDK's tool error, so the client sees the reason. Any other
+  exception is replaced by a generic message by the SDK, so internals do not leak.
+- *Only protocol on stdout.* The SDK moves stdout to stderr while serving, and we log to stderr
+  only. A test starts the real server as a subprocess, lists its tools through the SDK's stdio
+  client, and checks the log line arrived on stderr.
+- *Fast, offline startup.* `rag/embeddings.py` now imports `sentence_transformers` inside the
+  loader, so the server starts without importing torch. The embedding model loads on the first
+  `search_documents` call (the first search is slow; later ones are fast). A test checks that
+  neither module is imported at startup. No network call happens at startup or in tests.
+
+**SDK facts checked in the installed source (mcp 2.3.0).** Version 2 renamed `FastMCP` to
+`mcp.server.mcpserver.MCPServer`; `add_tool(fn, description=, annotations=)` takes
+`mcp_types.ToolAnnotations`; `Client(server)` connects in memory and `Client(stdio_client(params))`
+launches a subprocess. The package is the official `modelcontextprotocol/python-sdk` (MIT). It
+added `mcp-types`, `pyjwt` and `sse-starlette` (and `pywin32`, Windows only) to the lock file.
+
+**Alternatives considered**
+- *`customer_id` as a tool argument:* simple, but any client could read any customer.
+- *Reusing the LangChain tool wrappers:* they need LangGraph's `ToolRuntime`, which MCP does not
+  provide, so the three small identity-bound wrappers are repeated here (each is one line).
+- *Agents consuming tools through MCP:* optional in TASKS.md and not done. It would add a process
+  boundary to the path the evals measure, and could not be checked against the real model today.
+
+**Connecting Claude Desktop.** See the README. It is not tested here (no Claude Desktop in the
+test environment); the stdio subprocess test covers the same protocol path.

@@ -1,12 +1,18 @@
 """Local sentence-transformers embeddings. No embedding API is ever called."""
 
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
-from sentence_transformers import SentenceTransformer
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 
 @lru_cache
-def _load(model_name: str) -> SentenceTransformer:
+def _load(model_name: str) -> "SentenceTransformer":
+    # Imported here, not at module level: importing the library pulls in torch, which takes
+    # seconds. A process that never searches (the MCP server at startup) should not pay for it.
+    from sentence_transformers import SentenceTransformer
+
     return SentenceTransformer(model_name)
 
 
