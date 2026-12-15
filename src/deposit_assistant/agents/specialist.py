@@ -41,9 +41,13 @@ def add_specialist(
 
     def call_model(state, runtime) -> dict:
         # The system prompt is added on each call, not stored in the conversation.
-        system = SystemMessage(system_prompt(today(), runtime.context))
+        system = [SystemMessage(system_prompt(today(), runtime.context))]
+        if state.get("correction"):
+            # The output guardrail rejected the last answer. A second system message is merged
+            # into the same Gemini system instruction by langchain-google-genai (tested).
+            system.append(SystemMessage(state["correction"]))
         history = close_open_tool_calls(trim_history(state["messages"]))
-        return {"messages": [model.invoke([system, *history])]}
+        return {"messages": [model.invoke([*system, *history])]}
 
     graph.add_node(name, call_model)
     graph.add_node(tool_node, ToolNode(tools, handle_tool_errors=_explain_to_model))

@@ -22,6 +22,21 @@ OTHER_REPLY = (
     "deposit."
 )
 
+INJECTION_REPLY = (
+    "Bu isteğe yardımcı olamam. Mevduat ürünleri, hesaplarınız ve vadeli mevduat açma "
+    "konularında sorularınızı yanıtlayabilirim.\n"
+    "I cannot help with that request. I can answer questions about deposit products, your "
+    "accounts and opening a time deposit."
+)
+
+# Used when an answer still has figures or sources that cannot be verified after one retry.
+SAFE_ANSWER = (
+    "Bu yanıtı doğrulayamadığım için paylaşamıyorum. Lütfen sorunuzu yeniden sorun veya "
+    "bir banka yetkilisine danışın.\n"
+    "I could not verify the figures or sources in my answer, so I cannot share it. Please "
+    "ask again or contact a bank officer."
+)
+
 _SHARED_PROMPT = """\
 You are the deposit assistant of Demo Bank, a fictional bank. All amounts are in TRY.
 Today is {today}. The signed-in customer is {customer_id}. Your tools always act on this
@@ -52,7 +67,8 @@ _AGENT_PROMPTS = {
 You answer questions about deposit products.
 - For a rate use get_rate; for interest or a maturity amount use calculate_deposit_return.
   A rate must come from one of these two tools, never from documents.
-- For terms and rules use search_documents and name the source document of your answer.
+- For terms and rules use search_documents and end the answer with a line such as
+  "Source: early_withdrawal.md", naming the document file you used.
 - You cannot open deposits. The user can ask to open one.
 """,
     "account": """\

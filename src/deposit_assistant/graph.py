@@ -24,16 +24,32 @@ from deposit_assistant.agents.supervisor import (
     choose_route,
 )
 from deposit_assistant.agents.tools import agent_tools
+from deposit_assistant.guardrails.input import mask_input
+from deposit_assistant.guardrails.nodes import (
+    INPUT_GUARD,
+    add_input_guard,
+    add_output_guard,
+    guard_node_name,
+)
 from deposit_assistant.llm import get_llm
 from deposit_assistant.tools import BankTools
 
-# One step is one run of a node: the supervisor, then 5 rounds of tools and a final answer.
-STEP_LIMIT = 12
+# One step is one run of a node: the input guard, the supervisor, then rounds of an agent call
+# and its tools, ending with the output guard (and a second agent call and guard on a retry).
+STEP_LIMIT = 15
+
+
+def _guard_target(agent: str, state: dict) -> str:
+    return guard_node_name(agent)
 
 
 class AssistantState(MessagesState):
     route: Route  # where this turn goes
     previous_route: str | None  # the last specialist: greetings in between do not erase it
+    refused: bool  # the input guardrail answered this turn
+    correction: str | None  # why the output guardrail rejected the last answer
+    regenerations: int  # retries used this turn
+    output_check: str | None  # "passed", "regenerated" or "fallback" for this turn
 
 
 def build_graph(
@@ -66,11 +82,14 @@ def build_graph(
             tools,
             partial(prompt_for, name),
             current_date,
-            # A prepared order pauses the graph until an officer decides.
-            after_answer=route_after_answer if name == "transaction" else None,
+            # Every answer is checked by the output guardrail first.
+            after_answer=partial(_guard_target, name),
         )
+        # A prepared order then pauses the graph until an officer decides.
+        add_output_guard(graph, name, route_after_answer if name == "transaction" else None)
     add_approval(graph, bank)
-    graph.add_edge(START, "supervisor")
+    add_input_guard(graph, after_pass="supervisor")
+    graph.add_edge(START, INPUT_GUARD)
     graph.add_conditional_edges("supervisor", lambda state: state["route"], [*SPECIALISTS, "other"])
     graph.add_edge("other", END)
     return graph.compile(checkpointer=checkpointer).with_config(recursion_limit=STEP_LIMIT)
@@ -98,7 +117,9 @@ class Assistant:
         If the answer prepared an order, the thread is now paused until `decide` is called.
         """
         config = self._config(session, thread_id)
-        state = self.graph.invoke({"messages": [HumanMessage(question)]}, config, context=session)
+        # Personal data is masked before the message is stored or sent to any model.
+        message = HumanMessage(mask_input(question))
+        state = self.graph.invoke({"messages": [message]}, config, context=session)
         order = self._interrupt_order(config)
         if order is not None:
             self._paused[order["order_id"]] = (session, thread_id)
@@ -144,6 +165,10 @@ class Assistant:
 
     def messages(self, session: Session, thread_id: str) -> list[AnyMessage]:
         return self.graph.get_state(self._config(session, thread_id)).values.get("messages", [])
+
+    def last_output_check(self, session: Session, thread_id: str) -> str | None:
+        """The output guardrail's verdict on the last answer: passed, regenerated or fallback."""
+        return self.graph.get_state(self._config(session, thread_id)).values.get("output_check")
 
     def last_route(self, session: Session, thread_id: str) -> Route | None:
         return self.graph.get_state(self._config(session, thread_id)).values.get("route")

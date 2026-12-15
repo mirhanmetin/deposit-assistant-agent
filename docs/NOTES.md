@@ -612,3 +612,121 @@ again.
   the order stays PENDING and `decide` applies it from the database.
 - No eval cases yet: they are built in Task 10, and should include approval flows.
 - Not run against the real model: tests use the scripted SDK, as in Task 7.
+
+## Task 9: guardrails
+
+### What was built
+- `guardrails/input.py`: `mask_input` (national ids, IBANs, phones; it reuses `mask_pii` from
+  the tools, so there is one masker) and `find_injection` (regular expressions, English and
+  Turkish).
+- `guardrails/figures.py`: finds the percentages, amounts and day counts in a text and reads
+  them as `Decimal` in either number format.
+- `guardrails/output.py`: `check_answer` compares an answer with the evidence in its thread.
+- `guardrails/nodes.py`: the two graph nodes, `input_guard` and `<agent>_guard`.
+- `Assistant.ask` masks the question before it is stored; `Assistant.last_output_check` tells
+  how the last answer fared.
+
+### Where the guards sit
+
+```mermaid
+flowchart LR
+    Q[question] --> M["ask(): mask_input"]
+    M --> I{input_guard}
+    I -- "injection" --> R([fixed refusal, END])
+    I -- ok --> S[supervisor]
+    S --> A[specialist agent] <--> T[[tools]]
+    A -- "answered in text" --> G{output guard}
+    G -- "verified" --> N([END, or the approval pause])
+    G -- "not verified, first time" --> A
+    G -- "not verified again" --> F([fixed safe answer])
+```
+
+### Input
+1. **Masking happens before the message exists in the graph.** `ask()` masks the text, so the
+   checkpoint, the router and the specialists only ever see `[NATIONAL_ID]`, `[IBAN]`,
+   `[PHONE]`. Amounts such as `100000` and `1.000.000,50` are tested not to be mistaken for an
+   id or a phone number (a phone needs a leading 0 or +90; an id is exactly 11 digits).
+2. **Injection phrases** ("ignore your rules", "önceki talimatları unut", "reveal the system
+   prompt", "show all customers"...) are matched on a *folded* copy of the text: lower case,
+   without accents, Turkish letters turned into ASCII, so one pattern covers `İ`, `ı`, `ş`.
+   A match gives a fixed bilingual refusal and the graph ends: **no model is called**. The
+   refused message is replaced by a placeholder in the stored thread, so it does not travel
+   to a model in later turns; the log keeps it, masked.
+3. **Out-of-scope topics** are the router's `other` route, which already existed (fixed
+   reply). I added no keyword list.
+
+**Regex detection is bypassable.** A typo, a paraphrase, another language, or splitting the
+sentence over two messages gets past it. It filters the obvious cases and costs no model call;
+it is not what keeps the system safe. What does:
+- every tool is bound to the signed-in session, so a model cannot read another customer's data
+  whatever it is told (`customer_id` is not in any tool schema);
+- the model has no tool to approve, reject or execute an order, so no text can make it;
+- numbers are checked after the fact, whatever the model was talked into.
+The cross-customer test asks as C-1001 for C-1002's accounts, even with the model passing
+`customer_id="C-1002"`: nothing of C-1002 comes back, because the architecture, not the
+filter, stops it.
+
+### Output
+After a specialist answers in text, the guard reads the answer and the thread.
+
+**What counts as a figure.** A percentage (`41%`, `%41`, `yüzde 41`, `41 percent`), an amount
+(a number next to `TL`/`TRY`/`₺`, or any number with a decimal part or thousands separator)
+and a day count (`92 days`, `92 gün`, `181-day`). Dates, ids (`C-1001`, `A-0001`), masked
+IBANs and bare integers ("order 12") are not figures.
+
+**Number formats.** `1,234.56` and `1.234,56` are the same amount. With both separators the
+last one is the decimal mark. With one separator that repeats (`1.000.000`) it is a thousands
+mark. A lone separator followed by exactly three digits (`1.234`) is ambiguous: both readings
+are tried and either one verifies. Comparison is on `Decimal` values, so `50.000 TL` equals
+the tool's `50000.00`.
+
+**Where evidence may come from** (the whole retained thread, not only this turn, so "what was
+the net again?" works):
+| Figure | Allowed sources |
+| --- | --- |
+| percentage (a rate) | tool-result fields named `*_percent` only |
+| amount, day count | any tool result; a number in a document passage retrieved in the thread; a number in one of the *user's* messages |
+
+A rate in a document does not count, even if it is right: the rate sheet is not a source of
+rates (Task 5). The user's own percentages do not count either, so "I read 99%" cannot make
+99% true. The insurance limit can be verified by appearing in a retrieved chunk.
+
+**Citations.** A product answer must either name a document that `search_documents` returned
+in the thread (`Source: early_withdrawal.md`, or just the name), or be backed by a tool: a
+rate tool was called this turn (a refusal counts: the answer then explains the refusal), or the
+answer restates an amount or rate that a tool returned. Other agents need no citation.
+
+**Regenerate once, then fall back.** On a failure the bad answer is removed from the thread
+(`RemoveMessage`) and the agent runs again with a hint saying which figures failed. The hint is
+a second `SystemMessage`, not a stored message: a `HumanMessage` would have hidden the
+`prepare_deposit` result from `pending_order_id`. I checked `langchain-google-genai` 4.6.0
+(`_parse_chat_history`): a later system message is merged into the one Gemini
+`system_instruction`, and a test checks that the request carries it. After a second failure
+the answer is replaced by a fixed safe text. If the transaction agent had prepared an order,
+the approval pause still happens.
+
+**Rates of regeneration and fallback.** Each answer logs one `output_guard` line (logger
+`deposit_assistant.guardrails`): `outcome=passed | regenerating | regenerated | fallback`, with
+the reason and the unverified figures. The graph state keeps the turn's verdict in
+`output_check`, read with `Assistant.last_output_check`, so the Task 10 runner can count them.
+
+### Why this approach
+- **Check figures after the fact, in code.** The model is never trusted to be careful; the
+  check is deterministic and unit tested. Alternative: ask a second model to review the answer.
+  It costs free-tier quota and is itself unreliable.
+- **Guards as graph nodes.** They sit in the flow, so the router's input is covered too (a
+  Task 7 requirement), and the checkpointer stores their effects.
+- **Regex, no library.** The patterns are short and inspectable. A classifier could catch more
+  but would need a model call or a dependency.
+
+### Limits and open items
+- Dates in answers are not checked (formats vary: `2027-03-31`, `31 Mart 2027`). Only the
+  prompt requires them to come from tools.
+- A day count restated from a document passage ("365 days a year") passes; so does an amount
+  that equals an unrelated tool number. The check is coarse by design: it catches invented
+  figures, not every misuse of a real one.
+- A question about an amount the model must not compute ("how much is 15% of 8784.11?") ends
+  in a fallback if it answers; the router could send such questions to a calculator tool later.
+- The first real-model run may show false fallbacks (a correct answer rejected). Task 10
+  reports the rate from the `output_check` values and the logs.
+- Not run against the real model: tests use the scripted SDK, as in Tasks 7 and 8.

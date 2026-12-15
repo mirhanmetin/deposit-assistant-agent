@@ -101,11 +101,14 @@ def texts(request) -> list[str]:
 
 @pytest.mark.parametrize("route", TOOLS_BY_AGENT)
 def test_each_route_reaches_its_agent_with_only_its_tools(assistant, fake_api, route):
-    requests = fake_api(routes(route), says("answer"))
+    script = [routes(route), says("answer")]
+    if route == "product":  # a product answer needs a source: here, the rate tool
+        script.insert(1, calls_tool("get_rate", amount="50000.00", term_days=92))
+    requests = fake_api(*script)
 
     messages = ask(assistant)
 
-    router, agent = requests
+    router, agent = requests[:2]
     assert router["model"] == Settings.model_fields["router_model"].default
     assert agent["model"] == Settings.model_fields["agent_model"].default
     assert not declarations(router)
@@ -144,6 +147,7 @@ def test_follow_up_is_routed_with_the_conversation_and_previous_route(
 ):
     requests = fake_api(
         routes("product"),
+        calls_tool("get_rate", amount="50000.00", term_days=92),
         says("Shall I open it for 92 days?"),
         routes("other"),  # "thanks" in between must not erase the previous route
         routes("transaction"),
@@ -154,7 +158,7 @@ def test_follow_up_is_routed_with_the_conversation_and_previous_route(
     ask(assistant, "thanks")
     ask(assistant, follow_up)
 
-    [router_input] = texts(requests[3])
+    [router_input] = texts(requests[4])
     assert router_input == (
         "Previous route: product\n"
         "Conversation:\n"
@@ -200,6 +204,10 @@ def test_session_is_not_stored_in_the_conversation(assistant, fake_api):
         "messages",
         "route",
         "previous_route",
+        "refused",
+        "correction",
+        "regenerations",
+        "output_check",
     }
 
 
@@ -320,7 +328,7 @@ def test_thread_still_works_after_an_unexpected_tool_error(tools, fake_api, monk
     with pytest.raises(RuntimeError, match="database is gone"):
         ask(assistant)
 
-    requests = fake_api(routes("product"), says("recovered"))
+    requests = fake_api(routes("account"), says("recovered"))
     requests.clear()
     messages = ask(assistant, "again")
 
@@ -398,6 +406,7 @@ def test_scripted_conversation(assistant, fake_api):
         calls_tool("get_rate", amount="100000.00", term_days=92),
         says("Yıllık faiz oranı %41.00."),
         routes("product"),
+        calls_tool("calculate_deposit_return", amount="100000.00", term_days=92),
         says("8784.11"),
         routes("account"),
         says("One account."),
