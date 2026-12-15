@@ -122,7 +122,7 @@ Walkthrough (two browser tabs, so you are two people):
 
 ## Tech stack
 
-Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, FastAPI, MCP Python SDK, Gradio, pytest, Docker.
+Python 3.11+, LangGraph, LangChain, Google Gemini API (free tier), local sentence-transformers embeddings, ChromaDB, SQLite + SQLAlchemy, Gradio, pytest. (FastAPI, MCP Python SDK and Docker are planned, not built yet.)
 
 ## Models and cost
 
