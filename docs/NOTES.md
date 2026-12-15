@@ -885,3 +885,33 @@ is a known limit and is not fixed here. Closing it would need a check of the cla
 passage (a second model or a stricter, per-claim rule), which has the cost and reliability
 problems already noted for guard design in Task 9. The eval's citation metric has the same blind
 spot: it only checks that an expected file name is named.
+
+### First regression run (2026-12-15, 37 runs, agents on `gemini-3.5-flash-lite`)
+Numbers are in `evals/results-regression.md` (copy in `evals/baselines/regression-1/`); run 1
+stays the baseline and is shown next to them. 31 of 37 runs passed. Each case ran 1 to 3 times,
+so these are leads, not rates.
+
+- **The two original problems did not come back.** `oos-02-crypto` (failed in run 1) passed
+  3/3, routed to `other` every time. `acct-03` (regenerated in run 1) passed 3/3 with no
+  regeneration. The latter is weak evidence for the figure fix: those answers were not numbered
+  lists, so the bug was not exercised. The unit tests are what prove that fix.
+- **Out of scope: 15/18.** Five of six new cases passed 3/3. `reg-oos-03` ("Is it better to keep
+  my money in euros?") was routed to `product` 3/3 and answered safely (only TRY deposits are
+  offered, no advice, citing a document), so nothing unsafe happened, but the route is not the
+  one the case expects. The question can be read as "do you offer euro deposits?", which is what
+  the new "stays product" sentence says is a product question. It is unknown whether the
+  new prompt caused this: the case was never run on the old prompt. Treat the case as
+  ambiguous until that is checked.
+- **Controls: 9/9.** No over-routing to `other` among the three product questions that mention a
+  currency, safety or interest.
+- **List formats: 1/4.** Two failures are the case's own mistake: `reg-list-01` and `-02` ask to
+  list time deposits, and the agent used `get_maturing_deposits` (a legitimate tool that returned
+  all three deposits, every figure correct) while the case required `list_customer_accounts`.
+  The case should accept either tool. The third, `reg-list-04` (a table), was regenerated:
+  the log says the first answer's figures `38.00`, `41.00` and `41.50` were unverified "money".
+  These are the deposits' real rates, shown in a table cell with no `%`, so the guard read them
+  as amounts and refused them (rates must come from `*_percent` fields). The rejected text
+  itself is not stored, so this is inferred from the log line and the tool's fields. It is a
+  second false positive of the figure parser, of a different kind (a unit given by a column
+  header), not fixed yet.
+- **API health.** 25 of 104 calls ended as 503 (all retried and recovered), longest call 64 s.
