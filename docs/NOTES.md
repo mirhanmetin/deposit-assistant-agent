@@ -1020,3 +1020,18 @@ no history; a wrong PIN was refused; an officer approved and the deposit opened 
 customer's refresh showed the banner gone and the outcome message; a customer session calling the
 approve endpoint was stopped by Gradio itself (its order picker has no choices). The server
 listened on 127.0.0.1 only, and the PIN was not in its log. About 11 model calls in total (two short runs).
+
+### Known limits: order state sync (found in manual testing, not fixed)
+
+Found by hand in the demo UI on 2026-12-15. Fix planned as Task 10b in TASKS.md.
+
+- **Lost outcome.** If a customer sends another message after an order is prepared, the paused
+  graph thread is discarded. A later approve or reject is applied from the database by `decide()`,
+  but no outcome message is written to the customer's thread, so Refresh shows nothing.
+- **Stale answer.** That thread still contains the old "there is already a pending order" reply,
+  and the model repeats it for a new deposit request without calling `prepare_deposit`, although
+  the database has no pending order. A fresh login (new thread) works.
+- **No status tool.** There is no order-status tool, so "was my order approved?" cannot be
+  answered.
+- **Why it matters:** the database is right, but the conversation can show something different.
+  The safe side holds (no order executes without approval); the cost is a confusing customer view.

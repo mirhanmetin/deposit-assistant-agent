@@ -178,6 +178,29 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
   real model, because Task 8 was tested only with a mocked LLM. Cases: prepare, approve, reject,
   self-approval attempt, non-officer attempt.
 
+### [ ] 10b. Task 10b: order state sync (found in manual testing)
+Found while testing the UI by hand (2026-12-15). Recorded only; no code changed yet.
+- **Problem 1, lost outcome:** if a customer sends another message after an order is prepared, the
+  paused thread is discarded. When an officer then approves or rejects, `decide()` applies it from
+  the database but writes no outcome message to the customer's thread, so Refresh shows nothing.
+- **Problem 2, stale thread:** that thread still holds the old "there is already a pending order"
+  answer, so the model repeats it for a new request without calling `prepare_deposit` again, although
+  the database has no pending order. A fresh login (new thread) works.
+- **Problem 3, no status tool:** the assistant cannot answer "was my order approved?" because no
+  order-status tool exists.
+- **Proposed fix:**
+  - `decide()` writes the outcome message into the customer's thread even when no pause is pending
+    (a LangGraph state update; verify the API against the installed version first).
+  - A read-only, session-bound `get_my_orders` tool with an ownership check (order ids are
+    sequential and guessable).
+  - A rule in the transaction prompt: call `prepare_deposit` again on every deposit request and
+    never trust earlier turns about pending orders.
+  - The UI banner shows the latest decision from the database, not from thread history.
+- **Eval:** add regression cases for the stale-thread scenario (prepare, send another message, officer
+  decides, then a new deposit request must call `prepare_deposit` again).
+- **Done when:** all three problems are reproduced by a failing test first, then fixed; the regression
+  cases pass on the real model; NOTES.md explains the change.
+
 ---
 
 ## Stretch
