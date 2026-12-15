@@ -959,3 +959,64 @@ already accepted for amounts, so this only adds rates to the accepted evidence.
 guard passing first time (first regression run: 1/4). `reg-list-04` (a table with a
 `Annual Rate (%)` column, values 38.00, 41.00, 41.50) passed without a regeneration, the
 direct end-to-end check of fix 3 (one run only). Results: `evals/baselines/regression-2/`.
+
+## Task 10 (part 2): the demo UI
+
+**This is not real authentication.** The login screen is a demo. A customer is chosen from a
+list: anyone who can open the page can be any customer. An officer chooses an id from a list and
+types one PIN that all officers share (`OFFICER_PIN`). Nothing proves who a person is, there is
+no per-user password, no lockout after wrong PINs, and no audit of who sat at the screen. A real
+deployment needs a real identity provider, one credential per officer, and the session issued
+by it. What the demo does guarantee is the structure around the login, which would survive that
+change (see "What is enforced" below).
+
+**What was built.** `ui.py` is the page (layout only); `ui_handlers.py` is what each button does
+(plain Python, no Gradio, which is why it can be unit tested without a browser). `python -m
+deposit_assistant.ui` starts it.
+- **Login tab.** Customer dropdown, or officer dropdown + PIN. A successful login makes a
+  `Login` object (role, user id, a fresh thread id) kept in Gradio's per-browser-session
+  `gr.State`, on the server.
+- **Chat tab** (customers). Messages go to `Assistant.ask` with the session built from the
+  login. A visible banner shows while the conversation has an order waiting for an officer;
+  Refresh shows the outcome after an officer decided.
+- **Approvals tab** (officers). Lists the PENDING orders (a new officer-only tool,
+  `list_pending_orders`, not bound to any model) with Approve and Reject, which call
+  `Assistant.decide`.
+
+**What is enforced** (each has a test):
+- *Who acts comes from the server-side login, never from a typed field.* The officer id passed
+  to `Assistant.decide` is `login.user_id`; the order picker is a dropdown of the queue; no text
+  box sets an identity. The model never sees the login.
+- *The PIN* is compared with `hmac.compare_digest` (constant time, so the comparison time does
+  not reveal how many leading characters were right), is never logged or put in a message, and
+  the box is cleared after login. The failure message is always just "Wrong PIN."; only the
+  officer id and `result=denied` are logged. With `OFFICER_PIN` unset or empty, officer login is
+  disabled (an empty PIN is never "correct").
+- *Maker-Checker is not in the UI.* A customer login that calls the approval handlers is
+  refused by the handler, and a forged officer login (a non-officer id) is refused again by the
+  tools. An officer who is also the requester is refused by the tools. The UI is a second wall,
+  not the only one.
+- *Sessions are separate.* Each login gets a new thread id, and the graph's thread key includes
+  the session (`thread_key`), so another customer's thread id is useless in your session. A test
+  logs in two customers and checks that neither sees the other's history.
+- *Local only.* `launch(server_name="127.0.0.1", share=False)`; a test checks the arguments and
+  the source never contains a public share option. Gradio's usage analytics are switched off
+  (`analytics_enabled=False`).
+
+**Alternatives considered.** (1) Two separate apps for customers and officers: stronger
+separation, but twice the setup for a demo. (2) Gradio's built-in `auth=`: a shared username and
+password for the whole app, which does not give per-user roles. (3) A typed officer id: rejected
+by the requirement that identity never comes from a typed field.
+
+**Limits.** One shared PIN; unlimited PIN attempts; conversations and pending-thread pauses live
+in memory and are lost on restart (an order still in the database can be decided after a restart,
+see Task 8); the Gradio event endpoints are reachable on localhost by anyone on this machine, but
+they only act on a server-side login; the customer dropdown shows names of synthetic customers.
+
+**Smoke check on the real model** (`gemini-3.5-flash-lite`, a scratch database, the PIN set only
+in the process environment): through the running server, a customer asked for the rate and then
+for a deposit; the banner appeared; a second browser session logged in as another customer saw
+no history; a wrong PIN was refused; an officer approved and the deposit opened (`A-0051`); the
+customer's refresh showed the banner gone and the outcome message; a customer session calling the
+approve endpoint was stopped by Gradio itself (its order picker has no choices). The server
+listened on 127.0.0.1 only, and the PIN was not in its log. About 11 model calls in total (two short runs).

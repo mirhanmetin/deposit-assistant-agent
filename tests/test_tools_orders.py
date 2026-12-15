@@ -308,3 +308,24 @@ def test_two_sessions_executing_the_same_order_succeed_exactly_once(make_tools, 
 
     assert outcomes == ["EXECUTED", f"order {order_id} is EXECUTED, not APPROVED"]
     assert state(sessions, order_id) == (OrderStatus.EXECUTED, Decimal("90000.00"), 51)
+
+
+def test_list_pending_orders_shows_only_pending_ones_to_an_officer(tools):
+    first = tools.prepare_deposit("C-1001", "60000.00", 181, "C-1001")["order_id"]
+    second = tools.prepare_deposit("C-1002", "5000.00", 92, "C-1002")["order_id"]
+    tools.reject_order(second, "OFF-01")
+    tools.prepare_deposit("C-1003", "7000.00", 32, "C-1003")
+
+    pending = tools.list_pending_orders("OFF-02")
+
+    assert [order["customer_id"] for order in pending] == ["C-1001", "C-1003"]
+    assert pending[0]["order_id"] == first
+    assert pending[0]["requested_by"] == "C-1001"
+    assert {order["status"] for order in pending} == {"PENDING"}
+
+
+@pytest.mark.parametrize("who", ["C-1001", "nobody", "", "  "])
+def test_list_pending_orders_is_refused_to_a_non_officer(tools, who):
+    tools.prepare_deposit("C-1001", "60000.00", 181, "C-1001")
+    with pytest.raises(ToolError):
+        tools.list_pending_orders(who)

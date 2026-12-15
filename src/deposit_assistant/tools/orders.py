@@ -190,6 +190,24 @@ class OrderTools(ToolBase):
                 "maturity_date": deposit.maturity_date.isoformat() if deposit else None,
             }
 
+    def list_pending_orders(self, officer_id: str) -> list[dict[str, Any]]:
+        """The orders waiting for a decision, oldest first. Officers only; human path only.
+
+        Customer-level data (ids, amounts) is shown, so a non-officer is refused.
+        """
+        with self._read() as session:
+            require_officer(session, officer_id)
+            orders = session.scalars(
+                select(DepositOrder)
+                .where(DepositOrder.status == OrderStatus.PENDING)
+                .order_by(DepositOrder.id)
+            ).all()
+            return [
+                _order_fields(order)
+                | {"requested_by": order.requested_by, "created_at": order.created_at.isoformat()}
+                for order in orders
+            ]
+
     def check_decision(self, order_id: int, officer_id: str, decision: str) -> str:
         """Refuse a decision that could not be applied; return the officer's canonical id.
 
