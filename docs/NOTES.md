@@ -772,7 +772,7 @@ requester equals officer, non-officer). The runner plays the officer: it passes 
 to `Assistant.decide` itself, which is fine for a test harness and exactly what the UI must
 not do with a typed value.
 
-**Free-tier handling.** `--delay` (default 5 s) between cases, `--limit N` (round-robin across
+**Free-tier handling.** `--delay` (default 25 s, see "Free-tier quotas") between cases, `--limit N` (round-robin across
 categories, so ten cases still touch every kind), and progress saved after each case. If the
 API is still rate limited after the retries, the run stops cleanly and `--resume` continues.
 Other crashes are recorded as a failed case, and the run goes on.
@@ -806,3 +806,26 @@ failed call; successful calls log exactly as before. The log starts empty on a f
 appended to on `--resume`; the first nine finished cases ran before it existed, so their calls
 are not in the table. Their model names were added to the progress file by hand from the earlier
 run logs and carry `"model_source": "backfilled from log"`; `results.md` says so.
+
+### Free-tier quotas (read on 2026-12-15)
+| Model | Requests per minute | Requests per day | Tokens per minute |
+| --- | --- | --- | --- |
+| `gemini-3.6-flash` | 5 | 20 | 250K |
+| `gemini-3.8-flash` | appears to be the same | appears to be the same | appears to be the same |
+| `gemini-3.5-flash-lite` | 15 | 500 | not noted |
+
+The first full eval run stopped because `gemini-3.6-flash` was at 22 of 20 requests that day.
+**Lesson:** the agent models of the free tier allow only 20 requests a day, which is less than
+one eval run needs (a case makes about 3 to 8 calls, 44 cases). The full eval therefore runs on
+the lite model (`AGENT_MODEL=gemini-3.5-flash-lite`), which also serves the router. Results from
+a lite agent say little about a stronger agent model; `results.md` names the models used.
+
+**Pacing.** The router and the agents now share one model's 15 requests per minute. A case runs
+its calls back to back (3 to 8, more with a guard retry), so the pause between cases is what
+holds the average down. At 25 s: a typical case (about 4 calls) is about 10 requests a minute,
+and the heaviest (the two-turn `calc-04-followup`, up to 8 calls) stays around 14. The
+default was 5 s, which would have reached about 20 a minute. The estimate ignores calls
+repeated by the retry logic; a 429 is retried with backoff, so overshooting costs time, not a
+failed case. The 500 requests a day allow one full run of roughly 150 to 250 calls, with room
+for one partial rerun. The runs on the 20-a-day models are archived in
+`evals/.work/archive/` (git-ignored) and are not mixed into the new run.

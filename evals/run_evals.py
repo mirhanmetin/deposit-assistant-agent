@@ -325,7 +325,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run the evals against the real model.")
     parser.add_argument("--limit", type=int, help="run N cases, round-robin across categories")
     parser.add_argument("--category", help="run one category only")
-    parser.add_argument("--delay", type=float, default=5.0, help="seconds between cases")
+    # A case makes about 3 to 8 model calls, and the router and the agents share one model's
+    # 15 requests per minute on the free tier: 25 s keeps even the heaviest case under it.
+    parser.add_argument("--delay", type=float, default=25.0, help="seconds between cases")
     parser.add_argument("--resume", action="store_true", help="continue the previous run")
     parser.add_argument("--as-of", type=date.fromisoformat, default=DEFAULT_AS_OF)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="scratch database path")
