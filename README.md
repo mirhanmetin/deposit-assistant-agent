@@ -4,6 +4,24 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 
 > All data in this project is synthetic. "Demo Bank" is fictional. No real bank data, code or documents are used.
 
+## Capabilities
+
+| Capability | How it is done here (file or module) |
+| --- | --- |
+| LLM agents and multi-agent workflow | LangGraph graph with a router and product, account and transaction agents (`graph.py`, `agents/`) |
+| Tool calling | Typed tools the agents may call (`tools/`, `agents/tools.py`); the model never does arithmetic (`calc.py`, `Decimal`) |
+| RAG | Documents chunked and embedded with multilingual MiniLM, retrieved by `search_documents` with source citations (`rag/`) |
+| Vector database and embeddings | ChromaDB and sentence-transformers, run locally (`rag/store.py`, `rag/embeddings.py`) |
+| Guardrails and output validation | Input guard (PII masking, injection patterns); output guard checks figures and citations against tool results, one retry, then a fixed safe answer (`guardrails/`) |
+| Human-in-the-loop | Maker-Checker: the graph pauses until an officer decides; approve and reject are never given to a model (`agents/approval.py`, `Assistant.decide`) |
+| Identity and access | Customer identity comes from the session or token, never from the model or the request body (`agents/session.py`, `api.py`) |
+| REST API and services | FastAPI service (`api.py`); Docker and Docker Compose (`Dockerfile`, `docker-compose.yml`) |
+| MCP | MCP server over stdio with the five read tools and `prepare_deposit`; it does not expose approve, reject, execute or `get_my_orders` (`mcp_server.py`) |
+| SQL | SQLAlchemy and SQLite, money as integer kuruş (`db.py`) |
+| Evaluation | 44-case development suite, held-out set and regression sets, with result files (`evals/`; see [Results](#results)) |
+| Speech-to-text and speech output | Optional local speech-to-text (faster-whisper) and browser speech synthesis in the demo UI, off by default (`voice*.py`) |
+| Testing and quality | 693 tests (`tests/`), ruff |
+
 ## Screenshots
 
 All screenshots use synthetic data.
