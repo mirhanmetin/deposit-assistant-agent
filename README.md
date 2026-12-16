@@ -150,7 +150,7 @@ Walkthrough (two browser tabs, so you are two people):
 ## Voice (optional, off by default)
 
 A thin record-and-transcribe layer on the Gradio demo UI: click the microphone to start, click again to stop. **It is not a real-time voice agent**: no streaming, no wake word, no
-interruption, no conversation by voice, no hold-to-talk, no auto-send. **Tested by hand in Chrome on macOS only**; other browsers and systems were not tried.
+interruption, no conversation by voice, no hold-to-talk, no auto-send. **Tested by hand with a real microphone in Chrome on macOS only**; other browsers and systems were not tried.
 
 ```bash
 uv sync --extra voice                    # faster-whisper and PyAV; not part of the default install
