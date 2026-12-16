@@ -18,7 +18,7 @@ You are helping build the project described in README.md. Read README.md and TAS
 1. **Plan first, read-only.** Read the relevant files, then write a short plan: files to change, approach, tests to add. Wait for approval.
 2. **Implement on a branch** named `task/<number>-<short-name>`.
 3. **Tests with every change.** New logic → new tests. `uv run pytest` must pass before you say a task is done.
-4. **Explain what you built.** Append a section to `docs/NOTES.md` for each task: what was built, why this approach, alternatives considered, and how it works under the hood, in plain language. The owner must be able to explain every part in a job interview.
+4. **Explain what you built.** Append a section to `docs/NOTES.md` for each task: what was built, why this approach, alternatives considered, and how it works under the hood, in plain language. The owner must be able to explain every part.
 5. **Update TASKS.md**: tick the task and note anything left open.
 6. **Commit before handing over.** Before showing the `/clear` reminder, commit all task work on the task branch and confirm `git status` is clean. Do not merge into `main`; the owner does that.
 7. **One task per session.** Never start the next task in the same session. When a task is done, end your final message with this reminder, exactly:
