@@ -19,7 +19,7 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 - Docker image and Compose file for the API and the UI (see "Docker").
 
 **Known open problems**
-- Order state sync: after a customer sends another message while an order is pending, the chat can show a stale answer, and there is no "was my order approved?" tool. Planned as Task 10b, not fixed.
+- Order state sync (Task 10b) is built and unit tested with a mocked model, but its regression evals have not run against the real model yet. It does not cross processes: a decision made in the UI does not reach a chat held by the API, and `get_my_orders` is not in the MCP server.
 - The full 44-case second run and a held-out case set are not done yet, so the numbers below come from a single run.
 
 **Deferred, not part of the first release**

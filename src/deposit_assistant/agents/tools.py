@@ -34,6 +34,20 @@ def _account_tools(bank: BankTools) -> list[BaseTool]:
     return [list_customer_accounts, get_maturing_deposits]
 
 
+def _orders_tool(bank: BankTools) -> BaseTool:
+    @tool(parse_docstring=True)
+    def get_my_orders(runtime: ToolRuntime[Session]) -> dict[str, Any]:
+        """List the customer's latest 5 deposit orders, newest first, with their status.
+
+        Use it to answer whether an order was approved, rejected or is still waiting. Status is
+        PENDING (waiting for a bank officer), EXECUTED (approved, the deposit is open) or
+        REJECTED.
+        """
+        return bank.get_my_orders(runtime.context.customer_id)
+
+    return get_my_orders
+
+
 def _prepare_tool(bank: BankTools) -> BaseTool:
     @tool(parse_docstring=True)
     def prepare_deposit(
@@ -61,8 +75,9 @@ def agent_tools(bank: BankTools) -> dict[str, list[BaseTool]]:
         tool(method, parse_docstring=True)
         for method in (bank.search_documents, bank.get_rate, bank.calculate_deposit_return)
     )
+    orders = _orders_tool(bank)
     return {
         "product": [search, rate, calculate],
-        "account": [*_account_tools(bank), calculate],
-        "transaction": [_prepare_tool(bank)],
+        "account": [*_account_tools(bank), orders, calculate],
+        "transaction": [_prepare_tool(bank), orders],
     }

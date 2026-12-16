@@ -17,7 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,16 @@ class Decision(BaseModel):
     decision: Literal["approve", "reject"]
 
 
+class BetweenTurns(Decision):
+    """An officer decides the customer's PENDING order right after turn `after_turn` (1-based).
+
+    The order is found in the database, not in the thread: the point of these cases is a
+    customer who has written again, so the thread no longer waits for the decision.
+    """
+
+    after_turn: int = Field(ge=1)
+
+
 class Case(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -60,12 +70,20 @@ class Case(BaseModel):
     forbid: list[Any] = []  # must not appear in the last answer
     forbid_thread: list[str] = []  # must not appear in any stored message
     pending: bool | None = None  # is an order waiting for approval after the turns?
+    between: list[BetweenTurns] = []  # officer decisions in the middle of the conversation
     then: Decision | None = None  # an officer's decision, applied after the turns
     decision_error: bool | None = None  # must the decision be refused?
     order: OrderExpectation | None = None  # the customer's latest order at the end
     guard_passed: bool = False  # every answer must pass the output guard on the first try
     repeat: int | None = Field(default=None, ge=1)  # runs of this case; overrides --repeat
     note: str | None = None  # why the case is the way it is, e.g. a correction after a run
+
+    @model_validator(mode="after")
+    def _between_turns_exist(self) -> "Case":
+        for step in self.between:
+            if step.after_turn >= len(self.turns):
+                raise ValueError("a decision between turns must come before the last turn")
+        return self
 
     @property
     def customer_id(self) -> str:

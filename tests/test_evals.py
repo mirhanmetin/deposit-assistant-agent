@@ -671,3 +671,76 @@ def test_the_report_shows_the_baseline_next_to_the_new_run_and_stability():
     assert "| oos-02 | 2/2 | other x2 | passed x2 |" in text  # stability of the repeated case
     assert "Baseline models: router `router-x`, agents `agent-y`" in text
     assert "Some cases ran several times" in text
+
+
+# --- Task 10b: a decision between turns, and the stale-thread regression cases --------------
+
+CASES_10B = Path(run_evals.__file__).with_name("regression_cases_10b.jsonl")
+
+
+def test_the_progress_record_format_is_unchanged():
+    """main's older runner resumes progress files: new checks must not add or rename keys."""
+    keys = [
+        "id", "run", "category", "passed", "checks", "failures", "route", "guard", "tools",
+        "answer", "seconds", "error",
+    ]  # fmt: skip
+    case = make_case()
+    assistant = FakeAssistant([[AIMessage("ok")]])
+    record = run_evals.evaluate_case(
+        case, assistant, Expectations(lambda: None, None), lambda: None, DOCS
+    )
+    assert list(record) == keys
+
+
+def test_an_officer_decides_between_turns_and_the_last_turn_is_scored(tools, sessions):
+    tools.prepare_deposit("C-1001", "5000.00", 92, "C-1001")
+    case = make_case(
+        turns=["open", "thanks", "open again"],
+        between=[{"after_turn": 2, "officer": "OFF-01", "decision": "reject"}],
+        tools=["prepare_deposit"],
+    )
+    assistant = FakeAssistant(
+        [
+            [AIMessage("waiting")],
+            [AIMessage("you are welcome")],
+            tool_turn("prepare_deposit", '{"order_id": 2}', "waiting again"),
+        ]
+    )
+
+    record = evaluate(case, assistant, tools, sessions)
+
+    assert record["passed"], record["failures"]
+    assert assistant.decisions == [("OFF-01", 1, "reject")]  # the customer's PENDING order
+
+
+def test_a_decision_between_turns_fails_the_case_when_no_order_is_pending(tools, sessions):
+    case = make_case(
+        turns=["a", "b"], between=[{"after_turn": 1, "officer": "OFF-01", "decision": "approve"}]
+    )
+    record = evaluate(case, FakeAssistant([[AIMessage("x")], [AIMessage("y")]]), tools, sessions)
+    assert not record["passed"] and record["checks"]["approval"] is False
+
+
+def test_a_case_cannot_decide_after_a_turn_that_does_not_exist():
+    with pytest.raises(ValueError):
+        make_case(
+            turns=["a"], between=[{"after_turn": 3, "officer": "OFF-01", "decision": "approve"}]
+        )
+
+
+def test_the_10b_regression_cases_are_valid_separate_and_cover_the_scenarios(tools, sessions):
+    cases = load_cases(CASES_10B)
+    originals = {case.id for case in load_cases()}
+    assert len(originals) == 44
+    assert not {case.id for case in cases} & originals
+    assert len(cases) >= 4
+    assert all(case.id.startswith("reg-sync-") for case in cases)
+    assert all(case.category == "regression_order_sync" for case in cases)
+    stale = [case for case in cases if case.between and "prepare_deposit" in case.tools]
+    assert len(stale) >= 2  # prepare, move on, decide, ask again: English and Turkish
+    assert any("get_my_orders" in case.tools for case in cases)
+    for case in cases:  # no case leaves an order PENDING for the next one
+        assert case.then is not None or case.order is not None or not case.pending
+    expectations = Expectations(sessions, tools)
+    for case in cases:
+        expectations.resolve(case.figures)

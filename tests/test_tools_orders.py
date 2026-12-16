@@ -329,3 +329,47 @@ def test_list_pending_orders_is_refused_to_a_non_officer(tools, who):
     tools.prepare_deposit("C-1001", "60000.00", 181, "C-1001")
     with pytest.raises(ToolError):
         tools.list_pending_orders(who)
+
+
+# --- Task 10b: get_my_orders ---------------------------------------------------------------
+
+
+def test_get_my_orders_lists_only_this_customers_orders_newest_first(tools):
+    first = tools.prepare_deposit("C-1001", "5000.00", 181, "C-1001")["order_id"]
+    tools.reject_order(first, "OFF-01")
+    second = tools.prepare_deposit("C-1001", "6000.00", 92, "C-1001")["order_id"]
+    other = tools.prepare_deposit("C-1002", "7000.00", 92, "C-1002")["order_id"]
+
+    result = tools.get_my_orders("C-1001")
+
+    assert [o["order_id"] for o in result["orders"]] == [second, first]
+    assert other not in [o["order_id"] for o in result["orders"]]
+    assert [o["status"] for o in result["orders"]] == ["PENDING", "REJECTED"]
+    assert result["orders"][0]["amount"] == "6000.00"
+    assert result["orders"][0]["annual_rate_percent"]
+
+
+def test_get_my_orders_shows_no_officer_ids_and_the_account_once_executed(tools):
+    order_id = prepare(tools, "5000.00")
+    tools.decide_order(order_id, "OFF-01", "approve")
+
+    (order,) = tools.get_my_orders("C-1001")["orders"]
+
+    assert order["status"] == "EXECUTED" and order["account_id"].startswith("A-")
+    assert order["maturity_date"] and order["decided_on"]
+    assert "OFF-01" not in str(order) and "maker" not in str(order)
+    assert not {"approved_by", "rejected_by", "requested_by"} & set(order)
+
+
+def test_get_my_orders_returns_at_most_five_and_an_empty_list_for_no_orders(tools):
+    assert tools.get_my_orders("C-1003") == {"customer_id": "C-1003", "orders": []}
+    for _ in range(6):
+        tools.reject_order(
+            tools.prepare_deposit("C-1003", "1000.00", 92, "C-1003")["order_id"], "OFF-01"
+        )
+    assert len(tools.get_my_orders("C-1003")["orders"]) == 5
+
+
+def test_get_my_orders_refuses_an_unknown_customer(tools):
+    with pytest.raises(ToolError, match="unknown customer"):
+        tools.get_my_orders("C-9999")

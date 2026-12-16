@@ -268,7 +268,9 @@ def test_an_officer_approves_and_the_deposit_opens(app, fake_api, sessions):
     assert "approved" in message and "was opened" in message
     assert (rows, choices) == ([], [])
     assert order_status(sessions, "C-1001") is OrderStatus.EXECUTED
-    assert app.banner(shopper) == ""  # the customer's banner is gone
+    # Task 10b: the banner now reports the latest order from the database, not "gone".
+    assert "waiting for approval" not in app.banner(shopper)
+    assert "approved" in app.banner(shopper)
 
 
 def test_an_officer_rejects(app, fake_api, sessions):
@@ -382,3 +384,31 @@ def test_the_source_never_opens_a_public_link_or_all_interfaces():
     assert "share=True" not in source
     assert "0.0.0.0" not in source
     assert "analytics_enabled=False" in source
+
+
+# --- Task 10b: the banner comes from the database -----------------------------------------
+
+
+def test_the_banner_survives_a_discarded_pause_and_shows_the_decision(app, fake_api, sessions):
+    login = customer(app)
+    prepare_order(app, fake_api, login)
+    fake_api(routes("other"))
+    _, banner, _ = app.chat(login, "thanks")  # the paused thread is discarded
+    assert "waiting for approval" in banner  # the order is still PENDING in the database
+
+    app.decide(officer(app), 1, "approve")
+
+    banner = app.banner(login)
+    assert "waiting for approval" not in banner
+    assert "#1" in banner and "approved" in banner.lower()
+
+
+def test_the_banner_shows_a_rejection_and_nothing_for_a_customer_without_orders(
+    app, fake_api, sessions
+):
+    login = customer(app)
+    assert app.banner(login) == ""
+    prepare_order(app, fake_api, login)
+    app.decide(officer(app), 1, "reject")
+    assert "rejected" in app.banner(login).lower()
+    assert app.banner(customer(app, "C-1002")) == ""

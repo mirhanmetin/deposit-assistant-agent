@@ -123,17 +123,29 @@ class DemoApp:
     # --- chat ------------------------------------------------------------------------------
 
     def banner(self, login: Login | None) -> str:
-        """A visible notice while an order of this conversation waits for an officer."""
+        """The state of the customer's latest order, read from the database.
+
+        Not from the conversation: after the customer writes again the thread no longer knows
+        about the order, but the database always does.
+        """
         if login is None or login.role != "customer":
             return ""
-        order = self._assistant.pending_approval(login.session, login.thread_id)
-        if order is None:
+        orders = self._bank.get_my_orders(login.user_id)["orders"]
+        if not orders:
             return ""
-        return (
-            f"**Order #{order['order_id']} is waiting for approval.** {order['amount']} TRY, "
-            f"{order['term_days']} days at {order['annual_rate_percent']}%. "
-            "No money moves until a bank officer approves it."
-        )
+        order = orders[0]
+        if order["status"] == "PENDING":
+            return (
+                f"**Order #{order['order_id']} is waiting for approval.** {order['amount']} TRY, "
+                f"{order['term_days']} days at {order['annual_rate_percent']}%. "
+                "No money moves until a bank officer approves it."
+            )
+        if order["status"] == "EXECUTED":
+            return (
+                f"Order #{order['order_id']} was approved: the deposit {order['account_id']} "
+                f"is open ({order['amount']} TRY, {order['term_days']} days)."
+            )
+        return f"Order #{order['order_id']} was rejected. No money moved."
 
     def history(self, login: Login | None) -> ChatHistory:
         if login is None or login.role != "customer":

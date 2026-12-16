@@ -11,11 +11,11 @@ import math
 import secrets
 import threading
 import time
-import zlib
 from collections import deque
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
+from deposit_assistant.locks import StripedLocks as StripedLocks  # re-exported for the API
 from deposit_assistant.ui_handlers import Login
 
 Clock = Callable[[], float]
@@ -187,18 +187,3 @@ class PinGuard:
             del self._state[key]
         while len(self._state) >= self._max:
             del self._state[next(iter(self._state))]
-
-
-class StripedLocks:
-    """A fixed number of locks, shared out by key: the table cannot grow.
-
-    Two requests with the same key always wait for each other. Two different keys may share a
-    lock now and then, which only makes one wait a little; it never lets two same-key requests
-    run together.
-    """
-
-    def __init__(self, stripes: int = 64) -> None:
-        self._locks = [threading.Lock() for _ in range(stripes)]
-
-    def for_key(self, key: str) -> threading.Lock:
-        return self._locks[zlib.crc32(key.encode()) % len(self._locks)]
