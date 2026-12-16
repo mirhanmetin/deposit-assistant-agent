@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Push-to-talk voice (Task 14), off by default: uv sync --extra voice. Not in the Docker image.
+# Record-and-transcribe voice (Task 14), off by default: uv sync --extra voice. Not in the Docker image.
 # av<19: faster-whisper 1.2.1 passes metadata_errors= to av.open, which PyAV 19 removed.
 voice = ["faster-whisper>=1.2.1", "av>=11,<19"]
 

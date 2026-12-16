@@ -263,14 +263,16 @@ Found while testing the UI by hand (2026-12-15). Built on branch `task/10b-order
 - Task 10b (order state sync) is deliberately done after this task: its regression evals need the model.
 
 ### [x] 14. Voice (optional, reduced scope) — off by default
-- Push-to-talk speech-to-text (local faster-whisper `small`, `vad_filter`) into the Chat textbox, and
+- Record-and-transcribe speech-to-text (click to start, click to stop) (local faster-whisper `small`, `vad_filter`) into the Chat textbox, and
   optional spoken answers with the browser's `speechSynthesis`. UI only: no endpoint, no MCP change,
   not in the Docker image. See README "Voice" and docs/NOTES.md (Task 14). It is not a voice agent.
 - **Open:** typed input in the UI path has no length cap (the API caps `/chat` at 2000 characters, the
   UI does not). Only the voice transcript is capped, in `voice.py`.
-- **Open:** not tested with a real browser, microphone or person; browser speech output (the `js=`
-  hook) is checked only as page configuration, not run. Turkish quality was checked on one synthetic
-  sentence.
+- **Open, unverified:** spoken answers have NOT been confirmed in a real browser. The first version
+  did nothing in Chrome (cause found, see NOTES); the fixed script is tested only against a fake
+  `speechSynthesis` under Node. Confirmed only when the owner has run the manual test in the README
+  ("Manual test: spoken answers"). Also not tested: a real microphone and person; Turkish quality was
+  checked on one synthetic sentence.
 - **Open:** PyAV is pinned `<19` until faster-whisper supports it.
 
 ### [ ] 15. Analytics agent (guarded text-to-SQL) — DEFERRED, not part of the first release

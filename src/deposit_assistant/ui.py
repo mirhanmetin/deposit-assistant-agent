@@ -32,8 +32,8 @@ who can open this page can pick a customer, and officers share one PIN.
 def build_app(app: DemoApp, voice: "Voice | None" = None) -> gr.Blocks:
     """The page. Every button calls one method of `app` with the server-side login state.
 
-    `voice` (None = off) adds push-to-talk to the Chat tab only; nothing is imported for it
-    when it is off.
+    `voice` (None = off) adds record-and-transcribe voice to the Chat tab only; when it is off
+    nothing voice-related is imported.
     """
     with gr.Blocks(title="Demo Bank deposit assistant", analytics_enabled=False) as page:
         login = gr.State(None)  # the Login of this browser session, set only by the login buttons

@@ -23,7 +23,7 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 - The full 44-case second run and a held-out case set are not done yet, so the numbers below come from a single run.
 
 **Optional, off by default**
-- Push-to-talk voice in the demo UI (see "Voice"). Not a voice agent, and not in the Docker image.
+- Record-and-transcribe voice in the demo UI (see "Voice"). Not a voice agent, and not in the Docker image.
 
 **Deferred, not part of the first release**
 - Staff analytics agent (guarded text-to-SQL).
@@ -125,7 +125,7 @@ Walkthrough (two browser tabs, so you are two people):
 
 ## Voice (optional, off by default)
 
-A thin push-to-talk layer on the Gradio demo UI, there so the speech-to-text and text-to-speech
+A thin record-and-transcribe layer on the Gradio demo UI (click to start, click to stop), there so the speech-to-text and text-to-speech
 items are covered honestly. **It is not a real-time voice agent**: no streaming, no wake word, no
 interruption, no conversation by voice.
 
@@ -135,13 +135,17 @@ uv sync --extra voice                    # faster-whisper and PyAV; not part of 
 uv run python -m deposit_assistant.ui
 ```
 
-- **Input.** Open "Voice (push to talk)" in the Chat tab and record up to 30 seconds. The recording
+- **Input.** Open "Voice (record and transcribe)" in the Chat tab, click the microphone to start and click again to stop (up to 30 seconds). The X on the recorder clears the voice notice and leaves the message box as it was. The recording
   is transcribed **locally** (faster-whisper, model `small`, silence filtered out) and the text is
   put in the message box. It is never sent for you: check it, edit it, press Send. From there it is
   typed text: the same input guard (personal data is also masked before it is shown), the same graph.
   The transcript is cut at 2000 characters; a recording over 30 seconds or about 6 MB is refused.
 - **Output.** "Read answers aloud" makes the browser read the final answer with its own
-  `speechSynthesis` voice. Nothing is generated or stored on the server.
+  `speechSynthesis` voice (Turkish voice for Turkish answers, English otherwise). Nothing is
+  generated or stored on the server. A status line under the checkbox says what happened.
+  **The in-browser behaviour has not been verified by the maintainer yet:** the script is tested
+  only against a fake `speechSynthesis` under Node. Until the person running the manual test below
+  confirms it, treat spoken answers as unverified.
 - **Officers.** The Approvals tab has no voice. Approving stays typed and PIN-protected.
 - **If it fails** (no model, no microphone, no speech, no browser voice) the page shows a short
   message and typing keeps working.
@@ -157,6 +161,7 @@ uv run python -m deposit_assistant.ui
   party. This cannot be controlled from here. Voices installed on the operating system stay local.
   Whether a Turkish voice exists depends on the device.
 - Answer reading starts after a Send, which the browser counts as a user action, so it can speak.
+  The "Speaking with ..." status is not cleared when the voice stops talking.
 - The Docker image and Compose file stay voice-free: there is no `VOICE_ENABLED` in
   `docker-compose.yml`, and the image does not install the extra.
 - **Where the audio goes.** The browser records, the page uploads the clip to the local Gradio server,
@@ -176,6 +181,26 @@ uv run python -m deposit_assistant.ui
 
 PyAV is pinned below 19 because faster-whisper 1.2.1 passes an argument PyAV 19 removed (found in
 the first real run: the mocked tests did not see it).
+
+### Manual test: spoken answers (Chrome)
+
+Needs `VOICE_ENABLED=true`, the extra installed and a customer login. No microphone is needed.
+
+1. Open the Chat tab, open "Voice (record and transcribe)", tick "Read answers aloud".
+   The status line stays empty (nothing has been said yet).
+2. Send "Merhaba, 92 günlük vade faizi nedir?". When the answer appears, a Turkish voice
+   (for example Yelda on macOS) should read it. Status: `Speaking with Yelda...`.
+3. Send "What is the rate for 92 days?". An English voice should read it.
+4. Send a second question while the first answer is still being read: the first stops, the second starts.
+5. Untick the checkbox while it speaks: the speech stops and the status line is empty.
+
+Status lines: `Speaking with <voice>...` it started. `No Turkish voice on this device.` no tr-TR
+voice is installed, nothing is spoken (on purpose). `Speech failed: <name>` the browser refused
+(`not-allowed` often means the page had no click yet). `Speech did not start.` no start event in 3
+seconds. `Nothing to read aloud yet.` the hook ran but there was no new answer text.
+`Speech output is not available in this browser.` no `speechSynthesis`.
+If the status line never changes after Send, the hook did not run: please report it with the
+browser's console errors (the script writes nothing to the console itself).
 
 ## Docker
 

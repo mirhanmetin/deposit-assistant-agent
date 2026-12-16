@@ -36,7 +36,8 @@ class Settings(BaseSettings):
     officer_token_ttl_seconds: float = Field(default=3600, gt=0)
     # Every /chat call spends model quota: at most this many per token per minute.
     api_chat_per_minute: int = Field(default=20, ge=1)
-    # Push-to-talk voice in the demo UI (Task 14). Off by default; needs `uv sync --extra voice`.
+    # Record-and-transcribe voice in the demo UI (Task 14). Off by default; needs
+    # `uv sync --extra voice`.
     # Speech-to-text runs locally; audio is never stored, logged or sent to a model provider.
     voice_enabled: bool = False
     voice_stt_model: str = "small"  # a faster-whisper model name, downloaded once

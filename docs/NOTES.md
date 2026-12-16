@@ -1310,7 +1310,7 @@ stored). The regression cases have not run against the real model.
 
 **Held-out set (written, not run).** `evals/heldout_cases.jsonl` holds 10 cases (11 messages: the last case is a two-turn conversation) written before any run; it is to be run once and not tuned to. Neither turn of the follow-up names an amount, so the model asking for one counts as a failure of the case as written.
 
-## Task 14 — voice (push to talk, reduced scope)
+## Task 14 — voice (record and transcribe, reduced scope)
 
 **What it is.** A thin layer on the Gradio demo, off by default (`VOICE_ENABLED=false`). A microphone
 box in the Chat tab turns a short recording into text in the message box; a checkbox makes the
@@ -1362,3 +1362,26 @@ lesson: fake STT proves our logic, not the library; one real run is still needed
 `Systran/faster-whisper-small` (MIT, 461 MB). They are in the optional extra `voice`, so
 `uv sync --no-dev` and the Docker image are unchanged; a test checks that `docker-compose.yml` has no voice
 variable and that nothing voice-related is imported when voice is off (run in a clean subprocess).
+
+### Task 14 follow-up: spoken answers did nothing in Chrome
+
+**Likely cause (found by reading Gradio 6.33 and running its own code).** The handler that prepared the
+spoken text takes the Chatbot as an input. Gradio's `Chatbot.preprocess` gives each message's content
+as a **list of parts** (`[{"type": "text", "text": "..."}]`), not as a string. `speech_text` assumed a
+string, so `re.sub` raised `TypeError`, that event failed, and the `.then(...)` that carries the
+browser script never ran. My tests passed because they used plain-string histories; there is now a
+test that builds the history with the real `Chatbot.postprocess/preprocess`. Other candidates from the
+list (event not firing, voices not loaded, user activation) remain possible but are not shown by
+anything I can run: the script now waits for `voiceschanged` and shows a status line so they can be told apart.
+
+**Changes.** Language and the message text are chosen in Python (`speech_language`, `speech_payload`,
+`message_text`, all unit tested). The script gets JSON `{text, lang}`, cancels earlier speech,
+picks a voice (exact language, then same language, local first; no Turkish voice means it
+does not speak) and returns a status line that never holds the answer. It is tested under Node
+with a fake `speechSynthesis` (skipped if Node is missing). I did not read the minified Gradio
+frontend to confirm that it awaits an async `js` function (I only found its AsyncFunction constructor).
+
+**Recorder notices.** The recorder is emptied by us after a transcript and by the person with X; both
+fire the same change event. A `self_cleared` flag tells them apart: our own reset leaves the notice
+alone, X clears it. A zero-byte recording (cancelled) is deleted and says nothing; "No speech heard" is only
+for a real recording with no speech.
