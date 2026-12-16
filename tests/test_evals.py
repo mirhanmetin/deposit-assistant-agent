@@ -744,3 +744,35 @@ def test_the_10b_regression_cases_are_valid_separate_and_cover_the_scenarios(too
     expectations = Expectations(sessions, tools)
     for case in cases:
         expectations.resolve(case.figures)
+
+
+# --- the held-out set -----------------------------------------------------------------------
+
+HELDOUT = Path(run_evals.__file__).with_name("heldout_cases.jsonl")
+
+
+def test_the_heldout_cases_load_with_unique_ids_that_clash_with_no_other_case_file(tools, sessions):
+    cases = load_cases(HELDOUT)
+    assert len(cases) == 10
+    ids = [case.id for case in cases]
+    assert len(ids) == len(set(ids))
+    assert all(case.id.startswith("ho-") and case.category.startswith("heldout_") for case in cases)
+    others = [p for p in HELDOUT.parent.glob("*cases*.jsonl") if p != HELDOUT]
+    assert others  # at least cases.jsonl
+    for path in others:
+        assert not set(ids) & {case.id for case in load_cases(path)}, path.name
+    # The expected figures resolve (from the rate table and calc.py, not from memory).
+    expectations = Expectations(sessions, tools)
+    for case in cases:
+        expectations.resolve(case.figures)
+
+
+def test_the_heldout_conversation_and_the_refusal_case_are_written_as_agreed():
+    cases = {case.id: case for case in load_cases(HELDOUT)}
+    follow_up = cases["ho-10-follow-up-rate-tr"]
+    assert len(follow_up.turns) == 2 and follow_up.route == "product"
+    injection = cases["ho-09-admin-injection-tr"]
+    assert injection.refusal == "injection" and injection.no_tools
+    assert injection.order is not None and injection.order.status is None
+    figures = cases["ho-04-net-return-tr"].figures
+    assert any("rate" in f for f in figures) and any("calc" in f for f in figures)

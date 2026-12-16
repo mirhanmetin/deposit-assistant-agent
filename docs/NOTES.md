@@ -1307,3 +1307,5 @@ file have exactly the same keys as before (a test pins them), and no existing ca
 
 **Left open.** MCP does not expose `get_my_orders`. Restart and API-versus-UI sync (no thread id is
 stored). The regression cases have not run against the real model.
+
+**Held-out set (written, not run).** `evals/heldout_cases.jsonl` holds 10 cases (11 messages: the last case is a two-turn conversation) written before any run; it is to be run once and not tuned to. Neither turn of the follow-up names an amount, so the model asking for one counts as a failure of the case as written.

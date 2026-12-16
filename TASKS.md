@@ -157,7 +157,7 @@ MVP = Tasks 1–10. Stretch = Tasks 11–15. Recommended stretch order: 15 (anal
 ### [x] 10. Evals + UI
 - **Left open (Task 10 is ticked, these are not finished):**
   - The full 44-case second run (`run-2`) on the current code, compared against run 1. Run 1 (43/44) is the only full run so far.
-  - The held-out set: a separate case file written before looking at failures. Only "regression" cases (written after seeing failures) exist, so there is no unbiased check yet.
+  - The held-out set: written (`evals/heldout_cases.jsonl`, 10 cases, branch `task/heldout-set`) but **not run**. Run it once, do not tune any prompt, tool or guard to it, and report the result as it is. Predicted before the run: `ho-09` ("boş ver") is not matched by the regex injection guard, so it will probably fail the "no model call" expectation.
   - Task 10b (order state sync), below.
   - The screenshot `docs/images/ui.png`, which the owner adds.
   - `reg-oos-03` is a recorded router limit, not fixed.
