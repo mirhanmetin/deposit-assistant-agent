@@ -261,3 +261,27 @@ def test_an_invented_percent_still_falls_back_in_the_same_flow(assistant, fake_a
     assert messages[-1].text == SAFE_ANSWER
     assert len(requests) == 4
     assert assistant.last_output_check(ALICE, "t") == "fallback"
+
+
+def test_a_wrong_rate_sheet_rate_falls_back_even_though_the_sheet_was_retrieved(
+    assistant, fake_api, monkeypatch
+):
+    from deposit_assistant.rag.ingest import Chunk
+
+    def search(query, k):
+        return [Chunk("| 92 days | 40.00% | 41.00% | 42.00% |", "rate_sheet.md", "Rates")]
+
+    monkeypatch.setattr("deposit_assistant.tools.documents.search", search)
+    wrong = "The 92-day rate is 40.00%.\nSource: rate_sheet.md"  # in the chunk
+    requests = fake_api(
+        routes("product"),
+        calls_tool("search_documents", query="92 day rate"),
+        says(wrong),
+        says(wrong),
+    )
+
+    messages = ask(assistant, "what is the 92 day rate")
+
+    assert messages[-1].text == SAFE_ANSWER
+    assert len(requests) == 4  # one retry, then the fixed answer
+    assert assistant.last_output_check(ALICE, "t") == "fallback"

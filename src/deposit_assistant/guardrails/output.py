@@ -8,6 +8,8 @@ from an earlier tool result:
 - percentages come from tool results, in fields named `*_percent`, or from a document chunk
   retrieved in the CURRENT turn (the text the agent actually saw), where the number must carry a
   percent unit on the same line. Chunks of earlier turns do not count for percentages.
+  Chunks of `rate_sheet.md` are excluded on purpose: interest rates are tool data (`get_rate`),
+  and the sheet holds a rate for every term, so counting it would let a wrong term's rate pass.
   Known limit: a percent that exists in a retrieved chunk passes even if the answer attaches it
   to the wrong thing (for example a withholding percentage called an interest rate).
 - amounts and day counts come from any tool result, from a retrieved document passage, or
@@ -30,6 +32,7 @@ logger = logging.getLogger("deposit_assistant.guardrails")
 
 RATE_TOOLS = ("get_rate", "calculate_deposit_return")
 SEARCH_TOOL = "search_documents"
+RATE_SHEET = "rate_sheet.md"  # its percents are never evidence: rates come from tools
 
 
 @dataclass
@@ -79,7 +82,7 @@ def _read_tool_result(evidence: Evidence, message: ToolMessage, current_turn: bo
         for passage in result.get("results", []) if isinstance(result, dict) else []:
             text = str(passage.get("text", ""))
             evidence.passages |= numbers_in(text)
-            if current_turn:
+            if current_turn and passage.get("source") != RATE_SHEET:
                 for figure in extract_figures(text):
                     if figure.kind == "percent":
                         evidence.doc_percents.update(figure.values)

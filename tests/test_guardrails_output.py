@@ -296,3 +296,38 @@ def test_an_amount_figure_must_still_be_an_amount_not_a_rate():
     assert not verdict("You get 41.00 TL.", *messages).ok
     assert not verdict("Tutar: 41.00 ₺", *messages).ok
     assert verdict("100000.00 TL for 92 days.", *messages).ok
+
+
+# --- rate-sheet percents are tool data, never document evidence ---------------------------------
+
+RATE_SHEET_SEARCH = {
+    "results": [
+        {
+            "source": "rate_sheet.md",
+            "text": "| 181 days | 39.00% | 40.50% | 41.50% |\n"
+            "| 92 days | 40.00% | 41.00% | 42.00% |",
+        }
+    ]
+}
+
+
+def test_a_rate_sheet_percent_is_not_evidence_even_when_retrieved_this_turn():
+    messages = thread(tool("get_rate", RATE), tool("search_documents", RATE_SHEET_SEARCH))
+
+    result = verdict("For 92 days the rate is 40.50%.", *messages, agent="product")
+
+    assert not result.ok and result.unverified == ("40.50 (percent)",)
+
+
+def test_a_rate_sheet_percent_equal_to_the_tool_rate_passes_through_the_tool():
+    messages = thread(tool("get_rate", RATE), tool("search_documents", RATE_SHEET_SEARCH))
+
+    assert verdict("For 92 days the rate is 41.00%.", *messages, agent="product").ok
+
+
+def test_other_documents_still_count_when_the_rate_sheet_is_retrieved_too():
+    both = {"results": [*RATE_SHEET_SEARCH["results"], *TAX_SEARCH["results"]]}
+    messages = thread(tool("search_documents", both))
+
+    assert verdict("Withholding is 15%. Source: time_deposit_terms.md", *messages).ok
+    assert not verdict("The rate is 40.50%. Source: rate_sheet.md", *messages).ok
