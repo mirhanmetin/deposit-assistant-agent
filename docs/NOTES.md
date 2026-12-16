@@ -1309,3 +1309,56 @@ file have exactly the same keys as before (a test pins them), and no existing ca
 stored). The regression cases have not run against the real model.
 
 **Held-out set (written, not run).** `evals/heldout_cases.jsonl` holds 10 cases (11 messages: the last case is a two-turn conversation) written before any run; it is to be run once and not tuned to. Neither turn of the follow-up names an amount, so the model asking for one counts as a failure of the case as written.
+
+## Task 14 — voice (push to talk, reduced scope)
+
+**What it is.** A thin layer on the Gradio demo, off by default (`VOICE_ENABLED=false`). A microphone
+box in the Chat tab turns a short recording into text in the message box; a checkbox makes the
+browser read the answer aloud. It is not a voice agent: no streaming, no wake word, no spoken
+conversation. The README says so.
+
+**The flow.** Record, then `mic.change`, then `on_recording`, then `transcribe_clip`, then the text goes
+in the textbox. The customer edits it and presses Send, which is the same `on_send`, `DemoApp.chat`
+and graph as typed text. So the input guard (injection filter, PII masking) is not copied, it is the
+one real path. The transcript is also run through `mask_input` before it is shown, so an ID number
+never appears in the box. Nothing is ever auto-sent, and the Approvals tab has no voice widget.
+
+**Speech to text: faster-whisper `small`, local.** Audio must not leave the machine in a bank
+setting, so cloud STT was out. faster-whisper is Whisper re-implemented on CTranslate2: same
+accuracy, several times faster on CPU, int8. It runs on Mac and Linux. Alternatives: whisper.cpp
+or mlx-whisper (faster on Apple Silicon, but a native build or Mac-only). The model is a
+setting, not code (`VOICE_STT_MODEL`). `vad_filter=True` drops silence so a quiet clip yields
+nothing instead of invented words; empty text shows "No speech heard". Measured on this Mac
+(Apple Silicon, CPU): 6.3 s of audio took about 4.5 s the first time; the model loads in about 1.4 s
+from cache. One synthetic Turkish sentence came back with one wrong word.
+
+**Text to speech: the browser's `speechSynthesis`.** No dependency, no model, nothing stored on the
+server. Alternatives: Piper (local, extra download and licence care), cloud TTS (sends bank answers to
+a third party and needs credentials; it also must not touch the Gemini quota). The honest cost: a
+few browser voices send text to a third party, which we cannot control. The answer text is cleaned
+(markdown removed, 1500 characters) in Python by `speech_text`, and a small JS string speaks it;
+the Python side builds a hidden textbox and a JS-only event (`fn=None, js=...`), which I checked
+exists in Gradio 6.33's event API and shows in the page config as `backend_fn=False`. I did not run it
+in a browser.
+
+**Privacy and limits.** The recording is deleted in a `finally` in `transcribe_clip`, even on failure
+(tested for success, empty, error and too long). Logs carry only the outcome and the error type,
+never audio, text or a file name (tested with `caplog`). Size is checked before decoding, duration
+after decoding (30 s). Gradio 6.33 has no `max_length` on `gr.Audio`, so the duration cap is on the
+server. I read the upload code: the handler's path is the cache copy, and a real upload against
+a real server left no files in `GRADIO_TEMP_DIR` after the handler. A real microphone in a browser
+was not tested.
+
+**Failures never reach the user as errors.** `transcribe_clip` catches everything and returns one
+of a few fixed sentences; a missing voice extra makes `load_voice` return None and the UI starts without
+voice.
+
+**A bug the mocks could not find.** The first real transcription failed: faster-whisper 1.2.1 calls
+`av.open(..., metadata_errors=...)`, which PyAV 19 removed. The extra now pins `av>=11,<19`. The
+lesson: fake STT proves our logic, not the library; one real run is still needed.
+
+**Dependencies (checked on PyPI and Hugging Face).** faster-whisper 1.2.1 (MIT), CTranslate2 4.9.3
+(MIT), PyAV (BSD-3-Clause, bundles FFmpeg; its libavcodec reports LGPL 3+), model
+`Systran/faster-whisper-small` (MIT, 461 MB). They are in the optional extra `voice`, so
+`uv sync --no-dev` and the Docker image are unchanged; a test checks that `docker-compose.yml` has no voice
+variable and that nothing voice-related is imported when voice is off (run in a clean subprocess).

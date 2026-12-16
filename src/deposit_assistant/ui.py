@@ -9,6 +9,7 @@ interfaces, and then it logs a warning) and never opens a public share link.
 """
 
 import logging
+from typing import TYPE_CHECKING
 
 import gradio as gr
 
@@ -18,6 +19,9 @@ from deposit_assistant.graph import Assistant
 from deposit_assistant.tools import BankTools
 from deposit_assistant.ui_handlers import ORDER_COLUMNS, DemoApp
 
+if TYPE_CHECKING:
+    from deposit_assistant.voice import Voice
+
 INTRO = """\
 # Demo Bank deposit assistant
 Fictional bank, synthetic data. **The login below is a demo, not real authentication:** anyone
@@ -25,8 +29,12 @@ who can open this page can pick a customer, and officers share one PIN.
 """
 
 
-def build_app(app: DemoApp) -> gr.Blocks:
-    """The page. Every button calls one method of `app` with the server-side login state."""
+def build_app(app: DemoApp, voice: "Voice | None" = None) -> gr.Blocks:
+    """The page. Every button calls one method of `app` with the server-side login state.
+
+    `voice` (None = off) adds push-to-talk to the Chat tab only; nothing is imported for it
+    when it is off.
+    """
     with gr.Blocks(title="Demo Bank deposit assistant", analytics_enabled=False) as page:
         login = gr.State(None)  # the Login of this browser session, set only by the login buttons
         gr.Markdown(INTRO)
@@ -54,6 +62,11 @@ def build_app(app: DemoApp) -> gr.Blocks:
                 send = gr.Button("Send", variant="primary")
                 refresh_chat = gr.Button("Refresh")
             notice = gr.Markdown()
+            after_send = None
+            if voice is not None:
+                from deposit_assistant.voice_ui import build_voice_box
+
+                after_send = build_voice_box(voice, box)
 
         with gr.Tab("Approvals"):
             gr.Markdown(
@@ -127,7 +140,9 @@ def build_app(app: DemoApp) -> gr.Blocks:
             [login, login_message, who, pin, chatbot, banner, table, picker, approval_message],
         )
         for trigger in (send.click, box.submit):
-            trigger(on_send, [login, box], [chatbot, banner, notice, box])
+            sent = trigger(on_send, [login, box], [chatbot, banner, notice, box])
+            if after_send is not None:
+                after_send(sent, chatbot)
         refresh_chat.click(on_refresh_chat, [login], [chatbot, banner])
         refresh_orders.click(show_orders, [login], [table, picker, approval_message])
         approve.click(on_decide("approve"), [login, picker], [approval_message, table, picker])
@@ -156,7 +171,14 @@ def main() -> None:
     app = DemoApp(Assistant(bank), bank, sessions, pin)
     if pin is None:
         print("OFFICER_PIN is not set: officer login (and so the approvals) is disabled.")
-    launch(build_app(app), settings)
+    voice = None
+    if settings.voice_enabled:
+        from deposit_assistant.voice import load_voice
+
+        voice = load_voice(settings)
+        if voice is None:
+            print("VOICE_ENABLED is set but the voice packages are missing: voice stays off.")
+    launch(build_app(app, voice), settings)
 
 
 if __name__ == "__main__":

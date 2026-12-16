@@ -262,9 +262,16 @@ Found while testing the UI by hand (2026-12-15). Built on branch `task/10b-order
   and the model are downloaded). Later builds use the layer cache.
 - Task 10b (order state sync) is deliberately done after this task: its regression evals need the model.
 
-### [ ] 14. Voice (optional) — DEFERRED, not part of the first release
-- **Reason:** speech input/output is a convenience on top of the chat UI and adds no safety or banking logic.
-- Speech-to-text input and text-to-speech output in the Gradio UI.
+### [x] 14. Voice (optional, reduced scope) — off by default
+- Push-to-talk speech-to-text (local faster-whisper `small`, `vad_filter`) into the Chat textbox, and
+  optional spoken answers with the browser's `speechSynthesis`. UI only: no endpoint, no MCP change,
+  not in the Docker image. See README "Voice" and docs/NOTES.md (Task 14). It is not a voice agent.
+- **Open:** typed input in the UI path has no length cap (the API caps `/chat` at 2000 characters, the
+  UI does not). Only the voice transcript is capped, in `voice.py`.
+- **Open:** not tested with a real browser, microphone or person; browser speech output (the `js=`
+  hook) is checked only as page configuration, not run. Turkish quality was checked on one synthetic
+  sentence.
+- **Open:** PyAV is pinned `<19` until faster-whisper supports it.
 
 ### [ ] 15. Analytics agent (guarded text-to-SQL) — DEFERRED, not part of the first release
 - **Reason:** it is the one agent that writes SQL, so it needs its own validator, tests and 10+ evals; too large for the two-day window.

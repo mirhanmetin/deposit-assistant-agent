@@ -22,8 +22,10 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 - Order state sync (Task 10b) is built and unit tested with a mocked model, but its regression evals have not run against the real model yet. It does not cross processes: a decision made in the UI does not reach a chat held by the API, and `get_my_orders` is not in the MCP server.
 - The full 44-case second run and a held-out case set are not done yet, so the numbers below come from a single run.
 
+**Optional, off by default**
+- Push-to-talk voice in the demo UI (see "Voice"). Not a voice agent, and not in the Docker image.
+
 **Deferred, not part of the first release**
-- Voice input and output.
 - Staff analytics agent (guarded text-to-SQL).
 
 ## Why this project
@@ -120,6 +122,60 @@ Walkthrough (two browser tabs, so you are two people):
 2. **Tab 2, officer.** Log in as `OFF-01` with the PIN. The Approvals tab lists the pending order.
    Pick it and press Approve (or Reject). An officer cannot decide an order they requested.
 3. **Tab 1.** Press Refresh: the banner is gone and the chat shows that the deposit was opened.
+
+## Voice (optional, off by default)
+
+A thin push-to-talk layer on the Gradio demo UI, there so the speech-to-text and text-to-speech
+items are covered honestly. **It is not a real-time voice agent**: no streaming, no wake word, no
+interruption, no conversation by voice.
+
+```bash
+uv sync --extra voice                    # faster-whisper and PyAV; not part of the default install
+# in .env: VOICE_ENABLED=true            (VOICE_STT_MODEL=small, VOICE_STT_LANGUAGE=tr are optional)
+uv run python -m deposit_assistant.ui
+```
+
+- **Input.** Open "Voice (push to talk)" in the Chat tab and record up to 30 seconds. The recording
+  is transcribed **locally** (faster-whisper, model `small`, silence filtered out) and the text is
+  put in the message box. It is never sent for you: check it, edit it, press Send. From there it is
+  typed text: the same input guard (personal data is also masked before it is shown), the same graph.
+  The transcript is cut at 2000 characters; a recording over 30 seconds or about 6 MB is refused.
+- **Output.** "Read answers aloud" makes the browser read the final answer with its own
+  `speechSynthesis` voice. Nothing is generated or stored on the server.
+- **Officers.** The Approvals tab has no voice. Approving stays typed and PIN-protected.
+- **If it fails** (no model, no microphone, no speech, no browser voice) the page shows a short
+  message and typing keeps working.
+
+**What it is not, and known limits**
+- The model is downloaded once from the Hugging Face Hub, on the first recording (a few seconds of
+  waiting, and the machine needs internet that once). Audio is never sent there.
+- Speech recognition makes mistakes, especially on names, numbers and Turkish endings: that is why the
+  text is shown for editing. One local test with a synthetic macOS Turkish voice returned
+  "...92 gün **lütfadeli** mevduat..." for "vadeli". A real person on a real microphone was not tested.
+- The language is detected from the audio unless `VOICE_STT_LANGUAGE` is set.
+- Some browser voices (for example Chrome's network voices) may send the answer text to a third
+  party. This cannot be controlled from here. Voices installed on the operating system stay local.
+  Whether a Turkish voice exists depends on the device.
+- Answer reading starts after a Send, which the browser counts as a user action, so it can speak.
+- The Docker image and Compose file stay voice-free: there is no `VOICE_ENABLED` in
+  `docker-compose.yml`, and the image does not install the extra.
+- **Where the audio goes.** The browser records, the page uploads the clip to the local Gradio server,
+  and our handler deletes that file as soon as it has been read, also when it fails. Automated tests cover our
+  deletion, and a one-off script (not part of the test suite) uploaded a file to a real Gradio 6.33
+  server and found no file left in Gradio's cache folder afterwards. I did **not** test with a real browser and microphone, so
+  I do not claim more than that. No audio, transcript or file name is logged.
+  Gradio 6.33 has no maximum-length option on its recorder, so the 30 seconds are enforced on the
+  server after upload, not in the browser.
+
+| Part | Licence | Size |
+| --- | --- | --- |
+| faster-whisper 1.2.1 | MIT | 1.5 MB installed |
+| CTranslate2 4.9.3 (inference engine) | MIT | 6 MB installed |
+| PyAV 18.x (decodes audio; wheels bundle FFmpeg libraries) | BSD-3-Clause for PyAV; the bundled libavcodec reports "LGPL version 3 or later" | 48 MB installed |
+| Model `Systran/faster-whisper-small` (Whisper small converted for CTranslate2) | MIT (model card) | 461 MB `model.bin`, 483 MB download, cached under `~/.cache/huggingface` |
+
+PyAV is pinned below 19 because faster-whisper 1.2.1 passes an argument PyAV 19 removed (found in
+the first real run: the mocked tests did not see it).
 
 ## Docker
 

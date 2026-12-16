@@ -24,6 +24,11 @@ dependencies = [
     "uvicorn>=0.56.0",
 ]
 
+[project.optional-dependencies]
+# Push-to-talk voice (Task 14), off by default: uv sync --extra voice. Not in the Docker image.
+# av<19: faster-whisper 1.2.1 passes metadata_errors= to av.open, which PyAV 19 removed.
+voice = ["faster-whisper>=1.2.1", "av>=11,<19"]
+
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"

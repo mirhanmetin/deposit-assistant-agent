@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     officer_token_ttl_seconds: float = Field(default=3600, gt=0)
     # Every /chat call spends model quota: at most this many per token per minute.
     api_chat_per_minute: int = Field(default=20, ge=1)
+    # Push-to-talk voice in the demo UI (Task 14). Off by default; needs `uv sync --extra voice`.
+    # Speech-to-text runs locally; audio is never stored, logged or sent to a model provider.
+    voice_enabled: bool = False
+    voice_stt_model: str = "small"  # a faster-whisper model name, downloaded once
+    voice_stt_language: str = ""  # e.g. "tr"; empty = detect from the audio
+    voice_max_seconds: float = Field(default=30, gt=0)
+    voice_max_bytes: int = Field(default=6_000_000, gt=0)
     db_path: Path = Path("data/demo_bank.db")
     # Fictional Demo Bank rate. Decimal, never float: it is used in money calculations.
     withholding_rate: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)
