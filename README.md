@@ -20,6 +20,7 @@ A multi-agent LLM assistant for retail deposit banking, built with LangGraph. It
 
 **Known open problems**
 - Order state sync (Task 10b) is built and unit tested with a mocked model, but its regression evals have not run against the real model yet. It does not cross processes: a decision made in the UI does not reach a chat held by the API, and `get_my_orders` is not in the MCP server.
+- Output guard limit: a percent that appears in a document chunk retrieved in the current turn passes, even if the answer attaches it to the wrong thing (for example calling the withholding percentage an interest rate). Only the figure is checked, not what it is attached to.
 - The full 44-case second run and a held-out case set are not done yet, so the numbers below come from a single run.
 
 **Optional, off by default**

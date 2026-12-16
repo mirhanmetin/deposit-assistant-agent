@@ -5,8 +5,11 @@ did not write itself, and an answer about product rules must name its source doc
 
 Evidence is read from the whole retained thread, so "what was the net again?" can be answered
 from an earlier tool result:
-- rates (percentages) come only from tool results, in fields named `*_percent`. A rate in a
-  retrieved document does not count: the rate sheet is not a source of rates.
+- percentages come from tool results, in fields named `*_percent`, or from a document chunk
+  retrieved in the CURRENT turn (the text the agent actually saw), where the number must carry a
+  percent unit on the same line. Chunks of earlier turns do not count for percentages.
+  Known limit: a percent that exists in a retrieved chunk passes even if the answer attaches it
+  to the wrong thing (for example a withholding percentage called an interest rate).
 - amounts and day counts come from any tool result, from a retrieved document passage, or
   from the user's own messages.
 """
@@ -34,6 +37,7 @@ class Evidence:
     rates: set[Decimal] = field(default_factory=set)  # `*_percent` fields of tool results
     amounts: set[Decimal] = field(default_factory=set)  # other tool numbers
     passages: set[Decimal] = field(default_factory=set)  # numbers in retrieved documents
+    doc_percents: set[Decimal] = field(default_factory=set)  # percents in THIS turn's chunks
     user: set[Decimal] = field(default_factory=set)  # numbers the user typed
     sources: set[str] = field(default_factory=set)  # documents retrieved
     rate_tool_used: bool = False  # a rate tool was called in the current turn
@@ -58,14 +62,14 @@ def collect_evidence(messages: Sequence[AnyMessage]) -> Evidence:
                 # A refusal can state limits ("Minimum amount: 1000.00 TRY") the model may repeat.
                 evidence.amounts |= numbers_in(message.text)
             else:
-                _read_tool_result(evidence, message)
+                _read_tool_result(evidence, message, current_turn=index > last_user)
             # A refused rate call counts too: the answer then explains the tool's refusal.
             if index > last_user and message.name in RATE_TOOLS:
                 evidence.rate_tool_used = True
     return evidence
 
 
-def _read_tool_result(evidence: Evidence, message: ToolMessage) -> None:
+def _read_tool_result(evidence: Evidence, message: ToolMessage, current_turn: bool) -> None:
     try:
         result = json.loads(message.text)
     except ValueError:
@@ -73,7 +77,12 @@ def _read_tool_result(evidence: Evidence, message: ToolMessage) -> None:
         return
     if message.name == SEARCH_TOOL:
         for passage in result.get("results", []) if isinstance(result, dict) else []:
-            evidence.passages |= numbers_in(str(passage.get("text", "")))
+            text = str(passage.get("text", ""))
+            evidence.passages |= numbers_in(text)
+            if current_turn:
+                for figure in extract_figures(text):
+                    if figure.kind == "percent":
+                        evidence.doc_percents.update(figure.values)
             evidence.sources.add(str(passage.get("source", "")))
         return
     _walk(evidence, result, "")
@@ -107,7 +116,7 @@ def check_answer(text: str, messages: Sequence[AnyMessage], agent: str) -> Verdi
     tool_backed = evidence.rate_tool_used
     for figure in extract_figures(text):
         if figure.kind == "percent":
-            pool = evidence.rates  # strict: a % figure must be a rate
+            pool = evidence.rates | evidence.doc_percents  # tool rate or this turn's chunk
         elif figure.kind == "unitless":
             # No unit to say what it is (a table cell): any figure of the evidence will do.
             pool = evidence.rates | evidence.amounts | evidence.passages | evidence.user
@@ -124,7 +133,8 @@ def check_answer(text: str, messages: Sequence[AnyMessage], agent: str) -> Verdi
             "Your answer was rejected: these figures do not come from a tool result in this "
             f"conversation: {', '.join(unverified)}. Rewrite it. Call a tool if you need a "
             "figure, otherwise leave it out. Rates must come from get_rate or "
-            "calculate_deposit_return, never from documents."
+            "calculate_deposit_return; a percentage may also be quoted from a document you "
+            "retrieved in this turn."
         )
         return Verdict(False, problem, tuple(unverified))
     if agent == "product" and not tool_backed and not _cites(text, evidence.sources):

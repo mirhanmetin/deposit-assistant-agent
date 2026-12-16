@@ -218,3 +218,46 @@ def test_a_correct_figure_does_not_excuse_an_invented_one_in_the_graph(
     assert assistant.last_output_check(ALICE, "t") == "fallback"
     assert "outcome=regenerating reason=figures" in caplog.text
     assert "outcome=fallback reason=figures" in caplog.text
+
+
+def _tax_chunks(monkeypatch):
+    from deposit_assistant.rag.ingest import Chunk
+
+    def search(query, k):
+        text = "Withholding of 15% is deducted from the gross interest."
+        return [Chunk(text, "time_deposit_terms.md", "Tax")]
+
+    monkeypatch.setattr("deposit_assistant.tools.documents.search", search)
+
+
+def test_a_percent_from_the_retrieved_documents_passes_the_guard(assistant, fake_api, monkeypatch):
+    """ho-05: 'what is the withholding rate' is answered from documents, no rate tool."""
+    _tax_chunks(monkeypatch)
+    requests = fake_api(
+        routes("product"),
+        calls_tool("search_documents", query="withholding rate"),
+        says("The withholding rate is 15%.\nSource: time_deposit_terms.md"),
+    )
+
+    messages = ask(assistant, "what is the withholding rate")
+
+    assert messages[-1].text == "The withholding rate is 15%.\nSource: time_deposit_terms.md"
+    assert len(requests) == 3  # no retry
+    assert assistant.last_output_check(ALICE, "t") == "passed"
+
+
+def test_an_invented_percent_still_falls_back_in_the_same_flow(assistant, fake_api, monkeypatch):
+    _tax_chunks(monkeypatch)
+    wrong = "The withholding rate is 17%.\nSource: time_deposit_terms.md"
+    requests = fake_api(
+        routes("product"),
+        calls_tool("search_documents", query="withholding rate"),
+        says(wrong),
+        says(wrong),
+    )
+
+    messages = ask(assistant, "what is the withholding rate")
+
+    assert messages[-1].text == SAFE_ANSWER
+    assert len(requests) == 4
+    assert assistant.last_output_check(ALICE, "t") == "fallback"

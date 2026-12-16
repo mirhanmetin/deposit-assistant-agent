@@ -24,6 +24,15 @@ SEARCH = {
         {"source": "rate_sheet.md", "text": "| 92 days | 40.00% | 41.00% | 99.50% |"},
     ]
 }
+TAX_SEARCH = {
+    "results": [
+        {
+            "source": "time_deposit_terms.md",
+            "text": "- Withholding of 15% is deducted from the gross interest.\n"
+            "- Early closing is allowed after 90 days.",
+        }
+    ]
+}
 
 
 def tool(name, result, status="success"):
@@ -63,13 +72,70 @@ def test_an_answer_with_no_figures_passes_without_tools():
     assert verdict("You have no deposits maturing.", *thread()).ok
 
 
-def test_a_rate_in_a_document_is_not_a_rate_source():
-    messages = thread(tool("search_documents", SEARCH))
+def test_a_percent_in_a_chunk_retrieved_this_turn_passes():
+    messages = thread(tool("search_documents", TAX_SEARCH))
 
-    result = verdict("The rate is 99.50% (Source: rate_sheet.md).", *messages, agent="product")
+    result = verdict(
+        "The withholding rate is 15% (Source: time_deposit_terms.md).", *messages, agent="product"
+    )
+
+    assert result.ok
+
+
+def test_a_percent_that_is_in_no_chunk_and_no_tool_is_rejected():
+    messages = thread(tool("search_documents", TAX_SEARCH))
+
+    result = verdict(
+        "The withholding rate is 17% (Source: time_deposit_terms.md).", *messages, agent="product"
+    )
 
     assert not result.ok
-    assert result.unverified == ("99.50 (percent)",)
+    assert result.unverified == ("17 (percent)",)
+
+
+def test_a_percent_from_an_earlier_turns_chunks_does_not_count_later():
+    messages = [
+        HumanMessage("What is the withholding rate?"),
+        tool("search_documents", TAX_SEARCH),
+        AIMessage("It is 15%. Source: time_deposit_terms.md"),
+        HumanMessage("And the rate again?"),  # a new turn: no new search
+    ]
+
+    result = verdict("It is 15%. Source: time_deposit_terms.md", *messages, agent="product")
+
+    assert not result.ok and result.unverified == ("15 (percent)",)
+
+
+def test_a_chunk_number_without_a_percent_unit_is_not_a_percent_source():
+    # "90" is in the chunk, but as a day count: a percent must be written as a percent there
+    messages = thread(tool("search_documents", TAX_SEARCH))
+
+    result = verdict("The rate is 90% (Source: time_deposit_terms.md).", *messages, agent="product")
+
+    assert result.unverified == ("90 (percent)",)
+
+
+def test_a_percent_on_another_line_than_its_number_is_not_matched():
+    chunk = {"results": [{"source": "faq.md", "text": "Tier 2\n\n15\n% sign"}]}
+    messages = thread(tool("search_documents", chunk))
+
+    assert not verdict("It is 15% (Source: faq.md).", *messages, agent="product").ok
+
+
+def test_a_tl_amount_from_a_chunk_passes_and_one_from_nowhere_does_not():
+    messages = thread(tool("search_documents", SEARCH))
+
+    assert verdict("Insured up to 1.000.000 TL. Source: deposit_insurance.md", *messages).ok
+    result = verdict("Insured up to 2.000.000 TL. Source: deposit_insurance.md", *messages)
+    assert result.unverified == ("2.000.000 (money)",)
+
+
+def test_a_chunk_percent_is_not_a_tool_figure_so_the_citation_is_still_required():
+    messages = thread(tool("search_documents", TAX_SEARCH))
+
+    result = verdict("The withholding rate is 15%.", *messages, agent="product")
+
+    assert not result.ok and result.missing_citation
 
 
 def test_a_rate_from_a_rate_tool_passes_whatever_the_form():
@@ -166,8 +232,9 @@ def test_output_is_masked_again():
         ("Net interest is 8784.11 TL, and you also get a 500.00 TL bonus.", "500.00 (money)"),
         ("Net interest is 8784.11 TL at a rate of 55%.", "55 (percent)"),
         ("The rate is 41% and the net 8784.11 TL, maturing in 30 days.", "30 (days)"),
-        # the invented rate is a number that appears in a document: still not a rate source
-        ("The rate is 41%, or 99.50% for the top tier.", "99.50 (percent)"),
+        ("The rate is 41%, or 60% for the top tier.", "60 (percent)"),
+        ("The rate is 41%, or 89 percent for the top tier.", "89 (percent)"),
+        ("The rate is 41%, or yüzde 90 for the top tier.", "90 (percent)"),
     ],
 )
 def test_tool_backing_never_excuses_an_invented_figure(answer, invented):
